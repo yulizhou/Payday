@@ -10,9 +10,11 @@ struct SettingsView: View {
     @State private var showFloating: Bool
     @State private var draft: PayPlan
     @State private var salary: String
+    @State private var actual: String?
     @State private var editedDays: [Int: String]
     @State private var automatic: Bool
     @FocusState private var focusSalary: Bool
+    @FocusState private var focusActual: Bool
     let firstRun: Bool
     let holidays: HolidayStore
     let save: (PayPlan, Bool, Bool) -> Void
@@ -27,6 +29,7 @@ struct SettingsView: View {
         _showFloating = State(initialValue: showFloating)
         _draft = State(initialValue: initial)
         _salary = State(initialValue: plan?.monthly.description ?? "")
+        _actual = State(initialValue: plan?.actualMonthly?.description)
         let type: Week = initial.weekdays == PayPlan.doubleWeekend ? .five
             : initial.weekdays == PayPlan.singleWeekend ? .six : .custom
         _week = State(initialValue: type)
@@ -43,9 +46,21 @@ struct SettingsView: View {
         nonmutating set { editedDays[draft.weekdays.count] = newValue }
     }
 
+    private var actualText: Binding<String> {
+        Binding(get: { actual ?? salary },
+                set: { actual = $0 == salary ? nil : $0 })
+    }
+
+    private var customActual: String? {
+        guard let actual, !actual.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return actual
+    }
+
     private var result: PayPlan {
         var plan = draft
         plan.monthly = PayPlan.parseNumber(salary) ?? 0
+        let takeHome = customActual.map { PayPlan.parseNumber($0) ?? 0 }
+        plan.actualMonthly = takeHome == plan.monthly ? nil : takeHome
         plan.fixedDays = automatic ? nil : (PayPlan.parseNumber(days) ?? 0)
         return plan
     }
@@ -53,6 +68,9 @@ struct SettingsView: View {
     private var hint: String? {
         if salary.isEmpty { return "填入月薪，就能看到日薪、时薪和秒薪。" }
         if PayPlan.parseNumber(salary) == nil { return "月薪请输入数字，最多保留两位小数。" }
+        if let customActual, PayPlan.parseNumber(customActual) == nil {
+            return "实际每月到手请输入数字，最多保留两位小数。"
+        }
         if !automatic && PayPlan.parseNumber(days) == nil { return "天数请输入数字，最多保留两位小数。" }
         return result.validationError
     }
@@ -76,6 +94,19 @@ struct SettingsView: View {
                     TextField("请输入月薪", text: $salary)
                         .focused($focusSalary).multilineTextAlignment(.trailing)
                         .frame(width: 155).accessibilityLabel("月薪，元")
+                }
+                HStack {
+                    Text("实际每月到手").fontWeight(.medium)
+                    Spacer()
+                    Text("¥").foregroundStyle(.secondary)
+                    TextField("与月薪相同", text: actualText)
+                        .focused($focusActual).multilineTextAlignment(.trailing)
+                        .frame(width: 155).accessibilityLabel("实际每月到手，元")
+                        .accessibilityHint("默认与月薪相同，清空即可恢复")
+                        .help("默认与月薪相同，清空即可恢复")
+                        .onChange(of: focusActual) { _, focused in
+                            if !focused && customActual == nil { actual = nil }
+                        }
                 }
                 Divider()
                 HStack {
