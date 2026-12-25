@@ -364,7 +364,6 @@ final class PaydayAppTests: XCTestCase {
             }
             XCTAssertNil(delegate.dashboardView)
         }
-
         for hidden in [false, true] {
             delegate.item.button?.isHidden = hidden
             let window = try openDashboard()
@@ -405,6 +404,21 @@ final class PaydayAppTests: XCTestCase {
         delegate.applicationDidResignActive(Notification(name: NSApplication.didResignActiveNotification))
         waitForClose()
         XCTAssertEqual(store.snapshot?.plan, plan)
+    }
+
+    @MainActor
+    func testUpdateMenuTitle() throws {
+        let suite = "Payday.tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for version in [nil, "99.1.0"] {
+            defaults.set(version, forKey: "availableVersion")
+            let delegate = AppDelegate(store: PaydayStore(defaults: defaults))
+            for overview in [true, false] {
+                let titles = delegate.actionsMenu(includeOverview: overview).items.filter { !$0.isSeparatorItem }.map(\.title)
+                XCTAssertEqual(titles.suffix(3), ["下班庆祝…", version == nil ? "检查更新…" : "更新到 99.1.0…", "退出 Payday"])
+            }
+        }
     }
 
     @MainActor
@@ -452,7 +466,7 @@ final class PaydayAppTests: XCTestCase {
         let original = try XCTUnwrap(store.snapshot)
         let menu = try pressMenuButton()
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["工资与作息…", original.overrideTitle, "下班庆祝…", "退出 Payday"])
+                       ["工资与作息…", original.overrideTitle, "下班庆祝…", "检查更新…", "退出 Payday"])
         menu.performActionForItem(at: 1)
         XCTAssertEqual(store.snapshot?.isWorkday, !original.isWorkday)
         let next = try pressMenuButton()
