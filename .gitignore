@@ -1,0 +1,38 @@
+# Local tools and generated products
+.DS_Store
+.build/
+.swiftpm/
+dist/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.codex/
+.env
+.env.*
+!.env.example
+*.local
+*.log
+
+# Private configuration, credentials and signing assets
+secrets/
+secrets.json
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.keychain
+*.keychain-db
+*.xcarchive
+*.dSYM/
+
+# Preference exports, local installers and archives
+app.payday.menubar.plist
+*Payday*.plist
+*.app/
+*.dmg
+*.pkg
+*.zip

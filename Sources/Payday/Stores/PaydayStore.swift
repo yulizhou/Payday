@@ -1,0 +1,72 @@
+import Foundation
+import Observation
+import PaydayCore
+
+@Observable @MainActor
+final class PaydayStore {
+    private let defaults: UserDefaults
+    let holidays: HolidayStore
+    private(set) var snapshot: PaySnapshot?
+    private(set) var hidden: Bool
+    var showFloatingWhenHidden: Bool {
+        didSet { defaults.set(showFloatingWhenHidden, forKey: "showFloatingWhenHidden") }
+    }
+    var celebrateAtEnd: Bool {
+        didSet { defaults.set(!celebrateAtEnd, forKey: "skipClockOut") }
+    }
+    @ObservationIgnored var onClockOut: (() -> Void)?
+    @ObservationIgnored var onChange: (() -> Void)?
+
+    init(defaults: UserDefaults = .standard, holidayClient: HolidayClient = .live, now: Date = .now) {
+        self.defaults = defaults
+        holidays = HolidayStore(defaults: defaults, client: holidayClient, now: now)
+        celebrateAtEnd = !defaults.bool(forKey: "skipClockOut")
+        hidden = defaults.bool(forKey: "hideAmounts")
+        showFloatingWhenHidden = defaults.bool(forKey: "showFloatingWhenHidden")
+        if let data = defaults.data(forKey: "payPlan"),
+           let plan = try? JSONDecoder().decode(PayPlan.self, from: data),
+           plan.validationError == nil {
+            snapshot = PaySnapshot(plan: plan, now: now, holidays: holidays.calendar)
+        }
+    }
+
+    func update(now: Date = .now) {
+        guard let previous = snapshot else { return }
+        let next = PaySnapshot(plan: previous.plan, now: now, holidays: holidays.calendar)
+        snapshot = next
+        onChange?()
+        // Saving a schedule, reopening after work or waking up hours later must not trigger a party.
+        guard celebrateAtEnd, next.phase == .finished, previous.dayKey == next.dayKey,
+              previous.phase == .working || previous.phase == .lunch,
+              previous.countdown <= 60, defaults.integer(forKey: "celebratedDay") != next.dayKey else { return }
+        let c = Calendar(identifier: .gregorian).dateComponents([.hour, .minute], from: now)
+        guard c.hour! * 60 + c.minute! == next.plan.end else { return }
+        defaults.set(next.dayKey, forKey: "celebratedDay")
+        onClockOut?()
+    }
+
+    func save(_ plan: PayPlan) {
+        guard plan.validationError == nil, let data = try? JSONEncoder().encode(plan) else { return }
+        defaults.set(data, forKey: "payPlan")
+        snapshot = PaySnapshot(plan: plan, now: .now, holidays: holidays.calendar)
+        onChange?()
+    }
+
+    func togglePrivacy() {
+        hidden.toggle()
+        defaults.set(hidden, forKey: "hideAmounts")
+        onChange?()
+    }
+
+    func toggleToday() {
+        guard let snapshot else { return }
+        var plan = snapshot.plan
+        let key = snapshot.dayKey
+        if plan.exceptions[key] == nil {
+            plan.exceptions[key] = !snapshot.isWorkday
+        } else {
+            plan.exceptions.removeValue(forKey: key)
+        }
+        save(plan)
+    }
+}

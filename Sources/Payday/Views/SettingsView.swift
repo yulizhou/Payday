@@ -1,0 +1,235 @@
+import SwiftUI
+import PaydayCore
+
+struct SettingsView: View {
+    private enum Week { case five, six, custom }
+    @State private var week: Week
+    @State private var showCalendar = false
+    @State private var celebrate: Bool
+    let preview: () -> Void
+    @State private var showFloating: Bool
+    @State private var draft: PayPlan
+    @State private var salary: String
+    @State private var editedDays: [Int: String]
+    @State private var automatic: Bool
+    @FocusState private var focusSalary: Bool
+    let firstRun: Bool
+    let holidays: HolidayStore
+    let save: (PayPlan, Bool, Bool) -> Void
+    let cancel: () -> Void
+
+    init(plan: PayPlan?, holidays: HolidayStore, showFloating: Bool, celebrate: Bool, preview: @escaping () -> Void,
+         save: @escaping (PayPlan, Bool, Bool) -> Void, cancel: @escaping () -> Void) {
+        self.holidays = holidays
+        self.preview = preview
+        _celebrate = State(initialValue: celebrate)
+        let initial = plan ?? PayPlan()
+        _showFloating = State(initialValue: showFloating)
+        _draft = State(initialValue: initial)
+        _salary = State(initialValue: plan?.monthly.description ?? "")
+        let type: Week = initial.weekdays == PayPlan.doubleWeekend ? .five
+            : initial.weekdays == PayPlan.singleWeekend ? .six : .custom
+        _week = State(initialValue: type)
+        _editedDays = State(initialValue: [initial.weekdays.count: (initial.fixedDays ?? initial.suggestedDays).description])
+        _automatic = State(initialValue: initial.fixedDays == nil)
+        self.firstRun = plan == nil
+        self.save = save
+        self.cancel = cancel
+    }
+
+    // Keep the user's draft for each workweek when they compare schedules before saving.
+    private var days: String {
+        get { editedDays[draft.weekdays.count] ?? draft.suggestedDays.description }
+        nonmutating set { editedDays[draft.weekdays.count] = newValue }
+    }
+
+    private var result: PayPlan {
+        var plan = draft
+        plan.monthly = PayPlan.parseNumber(salary) ?? 0
+        plan.fixedDays = automatic ? nil : (PayPlan.parseNumber(days) ?? 0)
+        return plan
+    }
+
+    private var hint: String? {
+        if salary.isEmpty { return "填入月薪，就能看到日薪、时薪和秒薪。" }
+        if PayPlan.parseNumber(salary) == nil { return "月薪请输入数字，最多保留两位小数。" }
+        if !automatic && PayPlan.parseNumber(days) == nil { return "天数请输入数字，最多保留两位小数。" }
+        return result.validationError
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(spacing: 11) {
+                BuddyIcon().frame(width: 58, height: 58)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(firstRun ? "今天能赚多少？" : "工资与作息")
+                        .font(.system(size: 21, weight: .bold))
+                    Text("Payday 只把工资和作息保存在这台 Mac 上。")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
+            VStack(spacing: 12) {
+                HStack {
+                    Text("月薪").fontWeight(.medium)
+                    Spacer()
+                    Text("¥").foregroundStyle(.secondary)
+                    TextField("请输入月薪", text: $salary)
+                        .focused($focusSalary).multilineTextAlignment(.trailing)
+                        .frame(width: 155).accessibilityLabel("月薪，元")
+                }
+                Divider()
+                HStack {
+                    Text("每周排班").fontWeight(.medium)
+                    Spacer()
+                    Picker("每周排班", selection: $week) {
+                        Text("双休").tag(Week.five)
+                        Text("单休").tag(Week.six)
+                        Text("自定义").tag(Week.custom)
+                    }.pickerStyle(.segmented).labelsHidden().frame(width: 196)
+                        .onChange(of: week) { _, choice in
+                            if choice == .five { draft.weekdays = PayPlan.doubleWeekend }
+                            if choice == .six { draft.weekdays = PayPlan.singleWeekend }
+                        }
+                }
+                if week == .custom { weekdaySelector }
+                HStack {
+                    Text("日薪折算").fontWeight(.medium)
+                    Spacer()
+                    Picker("日薪折算", selection: $automatic) {
+                        Text("固定天数").tag(false)
+                        Text("本月工作日").tag(true)
+                    }.pickerStyle(.segmented).labelsHidden().frame(width: 196)
+                }
+                HStack {
+                    Text(automatic ? "按本月排班、假期和调休计算" : "每周工作 \(draft.weekdays.count) 天，默认按 \(draft.suggestedDays.description) 天折算")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                    Spacer()
+                    if automatic {
+                        Text("本月 \(scheduledDays) 天")
+                    } else {
+                        TextField(draft.suggestedDays.description, text: Binding(get: { days }, set: { days = $0 }))
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 68).accessibilityLabel("折算天数")
+                        Text("天")
+                    }
+                }.frame(height: 23)
+            }.padding(16).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 15))
+            VStack(alignment: .leading, spacing: 13) {
+                HStack {
+                    Text(week == .five ? "周一至周五" : week == .six ? "周一至周六" : "每周工作 \(draft.weekdays.count) 天")
+                        .fontWeight(.medium)
+                    Spacer()
+                    if draft.workSeconds > 0 && draft.workSeconds < 86400 {
+                        Text("每天计薪 " + Display.duration(draft.workSeconds))
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    Text("上班时间").fontWeight(.medium)
+                    Spacer()
+                    timeRange($draft.start, $draft.end, label: "上班")
+                }
+                HStack {
+                    Toggle("午休", isOn: $draft.lunchEnabled)
+                        .toggleStyle(.switch).controlSize(.small).fontWeight(.medium)
+                    Spacer()
+                    timeRange($draft.lunchStart, $draft.lunchEnd, label: "午休")
+                        .disabled(!draft.lunchEnabled)
+                        .opacity(draft.lunchEnabled ? 1 : 0.5)
+                }
+                Divider()
+                HStack {
+                    Label("中国大陆节假日", systemImage: "calendar")
+                    Spacer()
+                    Button("休假与补班…") { showCalendar = true }
+                }
+            }.padding(16).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 15))
+            Group {
+                if let hint {
+                    HStack {
+                        Image(systemName: salary.isEmpty ? "sparkles" : "exclamationmark.circle.fill")
+                        Text(hint)
+                    }.foregroundStyle(salary.isEmpty ? Color.secondary : Color.orange)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+                } else {
+                    RateStrip(snapshot: PaySnapshot(plan: result, now: .now, holidays: holidays.calendar))
+                }
+            }.frame(height: 66)
+            HStack {
+                Toggle("下班时自动庆祝", isOn: $celebrate).toggleStyle(.checkbox)
+                Spacer()
+                Button(action: preview) { Label("预览下班动画", systemImage: "sparkles") }
+            }
+            Toggle("计薪时菜单栏放不下金额，显示悬浮窗", isOn: $showFloating)
+                .toggleStyle(.checkbox)
+            HStack {
+                Spacer()
+                Button("取消", action: cancel).keyboardShortcut(.cancelAction)
+                Button(firstRun ? "开始计薪" : "保存") {
+                    if hint == nil { save(result, showFloating, celebrate) }
+                }
+                .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                .disabled(hint != nil)
+            }.controlSize(.large)
+        }
+        .textFieldStyle(.roundedBorder)
+        .padding(.horizontal, 22).padding(.top, 10).padding(.bottom, 20)
+        .frame(width: 424)
+        .background(.regularMaterial)
+        .onAppear { focusSalary = firstRun }
+        .sheet(isPresented: $showCalendar) {
+            ScheduleCalendar(plan: draft, holidays: holidays) { draft.exceptions = $0 }
+        }
+    }
+
+    private var scheduledDays: Int {
+        WorkMonth(containing: .now, holidays: holidays.calendar).workdayCount(for: draft)
+    }
+
+    private var weekdaySelector: some View {
+        HStack(spacing: 7) {
+            ForEach([2, 3, 4, 5, 6, 7, 1], id: \.self) { day in
+                let selected = draft.weekdays.contains(day)
+                let label = Display.weekdayNames[day - 1]
+                Button {
+                    if selected { draft.weekdays.remove(day) } else { draft.weekdays.insert(day) }
+                } label: {
+                    Text(label)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(selected ? Color.white : .secondary)
+                        .frame(maxWidth: .infinity, minHeight: 29)
+                        .background(selected ? Color(hex: 0x137E83) : .primary.opacity(0.07),
+                                    in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("周" + label)
+                .accessibilityValue(selected ? "工作" : "休息")
+            }
+        }
+    }
+
+    private func timeRange(_ start: Binding<Int>, _ end: Binding<Int>, label: String) -> some View {
+        HStack(spacing: 7) {
+            timeField(start, label: label + "开始")
+            Text("至").foregroundStyle(.secondary)
+            timeField(end, label: label + "结束")
+        }
+    }
+
+    private func timeField(_ minutes: Binding<Int>, label: String) -> some View {
+        // The field and its accessibility value must use the same local clock.
+        let calendar = Calendar(identifier: .gregorian)
+        let base = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 0))
+        let binding = Binding<Date>(
+            get: { calendar.date(byAdding: .minute, value: minutes.wrappedValue, to: base) ?? base },
+            set: { value in
+                minutes.wrappedValue = calendar.component(.hour, from: value) * 60 + calendar.component(.minute, from: value)
+            }
+        )
+        return DatePicker(label, selection: binding, displayedComponents: .hourAndMinute)
+            .datePickerStyle(.field).labelsHidden().fixedSize()
+            .environment(\.locale, Locale(identifier: "en_GB"))
+    }
+}
