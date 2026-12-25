@@ -261,6 +261,71 @@ final class PaydayAppTests: XCTestCase {
     }
 
     @MainActor
+    func testCelebrationDismissal() throws {
+        guard ProcessInfo.processInfo.environment["PAYDAY_PREVIEWS"] != nil else {
+            throw XCTSkip("Requires a desktop session.")
+        }
+        let suite = "Payday.tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.finishLaunching()
+        let delegate = AppDelegate(store: PaydayStore(defaults: defaults))
+        let receiver = ClickReceiver()
+        let target = receiver.showPanel()
+        defer { target.close() }
+
+        func show(automatic: Bool) throws -> ClockOutPanel {
+            delegate.showCelebration(automatic: automatic)
+            let party = try XCTUnwrap(app.windows.first { $0 is ClockOutPanel && $0.isVisible } as? ClockOutPanel)
+            XCTAssertEqual(party.clickMonitors.count, 2)
+            return party
+        }
+        for automatic in [true, false] {
+            let party = try show(automatic: automatic)
+            defer { if party.isVisible { party.close() } }
+            if automatic { XCTAssertFalse(party.isKeyWindow) }
+            // Releasing the opening click and interacting with the card must leave it visible.
+            try sendMouse(.leftMouseUp, to: target)
+            try click(party)
+            try click(party, at: NSPoint(x: 120, y: 170))
+            XCTAssertTrue(party.isVisible)
+            try click(target, right: !automatic)
+            XCTAssertFalse(party.isVisible, "Outside click, automatic: \(automatic)")
+            XCTAssertTrue(party.clickMonitors.isEmpty)
+        }
+        XCTAssertEqual(receiver.clicks, [.leftMouseDown, .rightMouseDown])
+
+        weak var replaced: ClockOutPanel?
+        try autoreleasepool {
+            let automatic = try show(automatic: true)
+            replaced = automatic
+            let preview = try show(automatic: false)
+            XCTAssertFalse(automatic.isVisible)
+            XCTAssertTrue(automatic.clickMonitors.isEmpty)
+            XCTAssertTrue(preview.isVisible)
+            let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: preview.windowNumber, context: nil,
+                characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+            app.sendEvent(escape)
+            XCTAssertFalse(preview.isVisible)
+            XCTAssertTrue(preview.clickMonitors.isEmpty)
+        }
+        let deadline = Date().addingTimeInterval(2)
+        while replaced != nil && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.025))
+        }
+        XCTAssertNil(replaced)
+
+        let reopened = try show(automatic: false)
+        defer { if reopened.isVisible { reopened.close() } }
+        try click(reopened, at: NSPoint(x: reopened.frame.width - 24, y: reopened.frame.height - 24))
+        XCTAssertFalse(reopened.isVisible)
+        XCTAssertTrue(reopened.clickMonitors.isEmpty)
+    }
+
+    @MainActor
     func testDashboardDismissal() throws {
         guard ProcessInfo.processInfo.environment["PAYDAY_PREVIEWS"] != nil else {
             throw XCTSkip("Requires a desktop session.")
@@ -279,13 +344,8 @@ final class PaydayAppTests: XCTestCase {
         delegate.installStatusItem()
 
         // A panel that doesn't take key focus reproduces the missed outside click.
-        let target = NSPanel(contentRect: NSRect(x: 50, y: 100, width: 48, height: 48),
-                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        target.isReleasedWhenClosed = false
-        target.becomesKeyOnlyIfNeeded = true
         let receiver = ClickReceiver()
-        target.contentView = receiver
-        target.orderFrontRegardless()
+        let target = receiver.showPanel()
         defer {
             target.close()
             delegate.closeDashboard()
@@ -303,16 +363,6 @@ final class PaydayAppTests: XCTestCase {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.025))
             }
             XCTAssertNil(delegate.dashboardView)
-        }
-        func click(_ window: NSWindow, right: Bool = false) throws {
-            let down: NSEvent.EventType = right ? .rightMouseDown : .leftMouseDown
-            for type in [down, right ? .rightMouseUp : .leftMouseUp] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: 20, y: 20),
-                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                    clickCount: 1, pressure: type == down ? 1 : 0))
-                app.sendEvent(event)
-            }
         }
 
         for hidden in [false, true] {
@@ -412,7 +462,10 @@ final class PaydayAppTests: XCTestCase {
         next.performActionForItem(at: 2)
         RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         let party = try XCTUnwrap(app.windows.first { $0 is ClockOutPanel && $0.isVisible })
-        party.close()
+        let status = try XCTUnwrap(delegate.item.button?.window)
+        try sendMouse(.otherMouseDown, to: status)
+        try sendMouse(.otherMouseUp, to: status)
+        XCTAssertFalse(party.isVisible)
         XCTAssertTrue(delegate.applicationShouldHandleReopen(app, hasVisibleWindows: false))
         RunLoop.main.run(until: Date().addingTimeInterval(0.55))
         try selectSettings(pressMenuButton(), on: delegate)
@@ -565,13 +618,7 @@ final class PaydayAppTests: XCTestCase {
         let window = try XCTUnwrap(view.window)
         // Deliver a complete click to the test window only, without moving the system pointer.
         let point = NSPoint(x: view.bounds.maxX - 30, y: view.isFlipped ? 30 : view.bounds.maxY - 30)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil),
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
-            NSApp.sendEvent(event)
-        }
+        try click(window, at: view.convert(point, to: nil))
         return try XCTUnwrap(delegate.statusMenu)
     }
 
@@ -615,8 +662,35 @@ final class PaydayAppTests: XCTestCase {
     }
 }
 
+@MainActor
+private func sendMouse(_ type: NSEvent.EventType, to window: NSWindow, at point: NSPoint = NSPoint(x: 20, y: 20)) throws {
+    let down = type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown
+    let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point,
+        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+        clickCount: 1, pressure: down ? 1 : 0))
+    NSApp.sendEvent(event)
+}
+
+@MainActor
+private func click(_ window: NSWindow, at point: NSPoint = NSPoint(x: 20, y: 20), right: Bool = false) throws {
+    try sendMouse(right ? .rightMouseDown : .leftMouseDown, to: window, at: point)
+    try sendMouse(right ? .rightMouseUp : .leftMouseUp, to: window, at: point)
+}
+
 private final class ClickReceiver: NSView {
     var clicks: [NSEvent.EventType] = []
+
+    func showPanel() -> NSPanel {
+        let panel = NSPanel(contentRect: NSRect(x: 50, y: 100, width: 48, height: 48),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.contentView = self
+        panel.orderFrontRegardless()
+        return panel
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { clicks.append(event.type) }
     override func rightMouseDown(with event: NSEvent) { clicks.append(event.type) }

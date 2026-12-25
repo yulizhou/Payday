@@ -304,7 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     @objc private func previewCelebration() { showCelebration(automatic: false) }
 
-    private func showCelebration(automatic: Bool) {
+    func showCelebration(automatic: Bool) {
         closeDashboard()
         celebration?.close()
         let party = ClockOutPanel(automatic: automatic)
@@ -315,6 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         } else {
             party.makeKeyAndOrderFront(nil)
         }
+        party.monitorOutsideClicks()
     }
 
     @objc private func privacy() { store.togglePrivacy() }
