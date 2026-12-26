@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ClockOutView: View {
     let automatic: Bool
+    var buddy: Buddy = .corgi
     let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date()
@@ -16,7 +17,7 @@ struct ClockOutView: View {
             let now = max(start, tick.date)
             ClockOutCard(time: now.timeIntervalSince(start), bursts: shots,
                          exitTime: leaving.map { max(0, now.timeIntervalSince($0)) },
-                         still: reduceMotion, fire: fire, restart: restart, home: home, close: close)
+                         still: reduceMotion, buddy: buddy, fire: fire, restart: restart, home: home, close: close)
         }
         .task(id: touched) {
             do {
@@ -40,7 +41,7 @@ struct ClockOutView: View {
 
     private func fire(_ point: CGPoint) {
         guard leaving == nil else { return }
-        let colors = FireworkSky.colors
+        let colors = buddy.fireworks
         let time = Date.now.timeIntervalSince(start)
         let next = FireworkSky.Burst(point: CGPoint(x: point.x / 2, y: min(88, point.y / 2)),
                                     start: time, color: colors[shotCount % colors.count],
@@ -74,6 +75,7 @@ struct ClockOutCard: View {
     let bursts: [FireworkSky.Burst]
     let exitTime: Double?
     let still: Bool
+    var buddy: Buddy = .corgi
     var fire: (CGPoint) -> Void = { _ in }
     var restart: () -> Void = {}
     var home: () -> Void = {}
@@ -82,7 +84,7 @@ struct ClockOutCard: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                FireworkSky(time: time, bursts: bursts, exitTime: exitTime, still: still)
+                FireworkSky(time: time, bursts: bursts, exitTime: exitTime, still: still, buddy: buddy)
                 VStack(spacing: 6) {
                     Text(exitTime == nil ? "下班啦！" : "回家咯！")
                         .font(.system(size: 34, weight: .heavy, design: .rounded))
@@ -118,7 +120,7 @@ struct ClockOutCard: View {
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                 }.buttonStyle(.plain)
                 Button(action: home) {
-                    Label("带小狗回家", systemImage: "pawprint.fill")
+                    Label("带\(buddy.nickname)回家", systemImage: buddy == .corgi ? "pawprint.fill" : "sparkles")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(Color(hex: 0x452345))
                         .padding(.horizontal, 15).frame(height: 34)

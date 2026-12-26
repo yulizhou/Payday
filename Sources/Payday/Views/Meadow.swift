@@ -6,6 +6,7 @@ struct Meadow: View {
     let season: Season
     let period: DayPeriod
     let phase: Phase
+    var buddy: Buddy = .corgi
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var sleeping: Bool {
@@ -21,7 +22,7 @@ struct Meadow: View {
                     ctx.scaleBy(x: 2, y: 2)
                     let p = PixelArt(context: ctx)
                     breeze(p, frame: frame)
-                    buddy(p, frame: frame)
+                    drawBuddy(p, frame: frame)
                 }
             }
         }
@@ -30,7 +31,7 @@ struct Meadow: View {
         .accessibilityHidden(true)
     }
 
-    private func buddy(_ p: PixelArt, frame: Int) {
+    private func drawBuddy(_ p: PixelArt, frame: Int) {
         let step = frame % 4
         let offset = [0, 1, 2, 1][step]
         var ctx = p.context
@@ -50,9 +51,14 @@ struct Meadow: View {
             art.sparkle(71, 27, 2 - step % 2)
         }
         ctx.scaleBy(x: 1.5, y: 1.5)
-        let lift = sleeping ? (frame % 14 < 6 ? 1 : 0) : offset
-        PixelArt(context: ctx).dog(x: 3, y: 9 - lift, step: step,
-                                   sleeping: sleeping, blink: frame % 19 == 0)
+        let lift: Int
+        if buddy == .corgi {
+            lift = sleeping ? (frame % 14 < 6 ? 1 : 0) : offset
+        } else {
+            lift = sleeping ? 0 : [0, 1, 0, 1][step]
+        }
+        PixelArt(context: ctx).buddy(buddy, x: 3, y: 33 - buddy.spriteHeight - lift, step: step,
+                                     sleeping: sleeping, blink: frame % 19 == 0)
     }
 
     private func breeze(_ p: PixelArt, frame: Int) {
@@ -83,7 +89,7 @@ struct Meadow: View {
             let y = (snow ? 20 : 61) + Int(progress * Double(distance))
             let origin = snow ? (i * 67) % 192 : (i * 43) % 108
             let x = origin + Int(wave * 4 + progress * (snow ? 6 : 17))
-            if (x < 114 && y < 65) || (x > 119 && x < 169 && y > 56) { continue }
+            if (x < 114 && y < 65) || (x > 119 && x < 169 && y > (buddy == .corgi ? 56 : 52)) { continue }
             if snow {
                 if i.isMultiple(of: 6) { p.sparkle(x, y, 1, 0xFFFFFF) }
                 else { p.block(x, y, 1 + i % 2, 1 + i % 2, 0xFFFFFF, opacity: 0.82) }

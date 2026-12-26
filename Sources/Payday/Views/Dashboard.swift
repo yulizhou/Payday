@@ -11,8 +11,8 @@ struct Dashboard: View {
         if let snapshot = store.snapshot {
             VStack(spacing: 0) {
                 EarningsHero(snapshot: snapshot, hidden: store.hidden, cheers: $cheers,
-                             togglePrivacy: store.togglePrivacy, showMenu: showMenu)
-                DayProgress(snapshot: snapshot)
+                             togglePrivacy: store.togglePrivacy, showMenu: showMenu, buddy: store.buddy)
+                DayProgress(snapshot: snapshot, buddy: store.buddy)
                     .padding(.horizontal, 21)
                     .padding(.vertical, 17)
                 RateStrip(snapshot: snapshot, hidden: store.hidden)
@@ -22,7 +22,7 @@ struct Dashboard: View {
                         ctx.scaleBy(x: 2, y: 2)
                         PixelArt(context: ctx).heart(x: 0, y: 0)
                     }.frame(width: 14, height: 14).accessibilityHidden(true)
-                    Text(message(snapshot))
+                    Text(store.buddy.message(snapshot, cheers: cheers))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1).minimumScaleFactor(0.85)
@@ -37,27 +37,6 @@ struct Dashboard: View {
             .frame(width: 384)
             .background(.regularMaterial)
         }
-    }
-
-    private func message(_ s: PaySnapshot) -> String {
-        let lines: [String]
-        switch s.phase {
-        case .before:
-            switch s.period {
-            case .night: lines = ["还没到上班时间，再歇一会儿吧。", "不着急，小狗也在休息。"]
-            case .earlyMorning, .morning: lines = ["先吃好早饭，今天慢慢来。", "早上好，先给自己倒杯水。"]
-            default: lines = ["离上班还有一会儿，先歇歇。", "喝口水，慢慢来。"]
-            }
-        case .dayOff: lines = ["今天想怎么过，就怎么过。", "小狗放假，你也放假。"]
-        case .lunch: lines = ["午饭慢慢吃，小狗替你看着时间。", "吃好，睡好，下午见。"]
-        case .finished: lines = ["今天辛苦了，剩下的时间归你。", "收工！去过自己的生活吧。"]
-        case .working:
-            let next = s.progress < 0.25 ? "开工啦，每一秒都算数！" :
-                s.progress < 0.5 ? "四分之一到手了，喝口水吧。" :
-                s.progress < 0.75 ? "已经过半，起来伸个懒腰吧。" : "最后一段啦，下班在招手！"
-            lines = [next, "摸摸小狗，给自己加点油。", "眼睛看远一点，肩膀放松一点。", "小狗说，你今天干得漂亮！"]
-        }
-        return lines[cheers % lines.count]
     }
 }
 
@@ -74,11 +53,12 @@ struct EarningsHero: View {
     @Binding var cheers: Int
     let togglePrivacy: () -> Void
     let showMenu: (CGRect) -> Void
+    var buddy: Buddy = .corgi
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Meadow(season: snapshot.season, period: snapshot.period, phase: snapshot.phase)
+            Meadow(season: snapshot.season, period: snapshot.period, phase: snapshot.phase, buddy: buddy)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 9) {
                     HStack(spacing: 6) {
@@ -127,12 +107,12 @@ struct EarningsHero: View {
             Button {
                 cheers += 1
             } label: {
-                Color.clear.frame(width: 150, height: 100).contentShape(Rectangle())
+                Color.clear.frame(width: 150, height: 112).contentShape(Rectangle())
                     .overlay(alignment: .top) {
                         if cheers > 0 && !reduceMotion { FloatingHeart().id(cheers) }
                     }
-            }.buttonStyle(.plain).offset(x: 230, y: 110)
-                .accessibilityLabel("摸摸小狗，换一句鼓励").help("摸摸小狗")
+            }.buttonStyle(.plain).offset(x: 230, y: 100)
+                .accessibilityLabel("摸摸\(buddy.nickname)，换一句鼓励").help("摸摸\(buddy.nickname)")
         }
     }
 
@@ -155,16 +135,19 @@ struct EarningsHero: View {
     }
 }
 
-private struct DayProgress: View {
+struct DayProgress: View {
     let snapshot: PaySnapshot
+    var buddy: Buddy = .corgi
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let palette = buddy.progress(season: snapshot.season, scheme: scheme)
         VStack(spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("工作进度").font(.system(size: 14, weight: .semibold))
                 Text((floor(snapshot.progress * 1000) / 10).formatted(.number.precision(.fractionLength(0...1))) + "%")
                     .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(.teal)
+                    .foregroundStyle(palette.text)
                 Spacer()
                 Text(countdownTitle).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                 if snapshot.countdown > 0 {
@@ -177,7 +160,7 @@ private struct DayProgress: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(.primary.opacity(0.08))
                     if width > 0 {
-                        Capsule().fill(LinearGradient(colors: snapshot.season.progressColors,
+                        Capsule().fill(LinearGradient(colors: palette.colors,
                                                       startPoint: .leading, endPoint: .trailing))
                             .frame(width: width)
                     }

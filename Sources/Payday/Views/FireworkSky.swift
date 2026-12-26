@@ -6,6 +6,7 @@ struct FireworkSky: View {
     let bursts: [Burst]
     let exitTime: Double?
     let still: Bool
+    var buddy: Buddy = .corgi
 
     struct Burst {
         let point: CGPoint
@@ -21,7 +22,10 @@ struct FireworkSky: View {
                 context.scaleBy(x: 2, y: 2)
                 let art = PixelArt(context: context)
                 let t = still ? 2.65 : time
-                for (i, shot) in Self.finale.enumerated() {
+                let colors = buddy.fireworks
+                for (i, original) in Self.finale.enumerated() {
+                    let shot = buddy == .corgi ? original : Burst(point: original.point, start: original.start,
+                                                                  color: colors[i % colors.count], paw: original.paw)
                     firework(art, shot: shot, age: still ? 0.72 : t - shot.start, seed: i)
                 }
                 for shot in bursts {
@@ -34,7 +38,7 @@ struct FireworkSky: View {
         .accessibilityHidden(true)
     }
 
-    static let colors = [0xFFDF72, 0x73FFF0, 0xFF95B0, 0xF8C5FF]
+    nonisolated static let colors = [0xFFDF72, 0x73FFF0, 0xFF95B0, 0xF8C5FF]
     static let finale = [
         Burst(point: CGPoint(x: 38, y: 37), start: 1.37, color: 0xFFDF72, paw: true),
         Burst(point: CGPoint(x: 173, y: 33), start: 1.82, color: 0x74FFF1, paw: true),
@@ -57,7 +61,16 @@ struct FireworkSky: View {
         let spread = 1 - exp(-3.6 * age)
         let drop = 7 * age * age
         if age < 0.15 { p.sparkle(x, y, 3, 0xFFFEDE) }
-        if shot.paw {
+        if shot.paw && buddy != .corgi {
+            let cy = y + Int(drop)
+            let radius = max(1, Int(14 * spread))
+            for dy in -radius...radius {
+                let width = (radius - abs(dy)) / (1 + abs(dy))
+                p.block(x - width, cy + dy, width * 2 + 1, 1, shot.color, opacity: life)
+            }
+            p.block(x - radius / 2, cy, radius / 2 * 2 + 1, 1, 0xFFFFFF, opacity: life)
+            p.block(x, cy - radius / 2, 1, radius / 2 * 2 + 1, 0xFFFFFF, opacity: life)
+        } else if shot.paw {
             for (dx,dy,r) in [(-10,-4,2),(-4,-10,2),(4,-10,2),(10,-4,2),(0,2,4),(-4,5,3),(4,5,3)] {
                 let cx = x + Int(Double(dx) * spread), cy = y + Int(Double(dy) * spread + drop)
                 let radius = max(1, Int(Double(r) * spread + 0.5))
@@ -89,9 +102,11 @@ struct FireworkSky: View {
         let frame = Int(t * (running ? 11 : 4)) % 4
         let travel = min(1, t / 2.12)
         let x = Int(-37 + 176 * travel + (266 - 176 * travel) * pow(leave / 0.9, 2))
-        let y = 85 - Int(height) - (running && frame % 2 == 1 ? 2 : 0)
+        let corgi = buddy == .corgi
+        let bounce = running && frame % 2 == 1 ? (corgi ? 2 : 1) : 0
+        let y = (corgi ? 85 : 82) - Int(height) - bounce
         let caught = t >= 1.37
-        // The finish flag stays put as the dog jumps past it.
+        // The finish flag stays put as the buddy jumps past it.
         p.block(111, 79, 2, 40, 0x362453)
         p.block(111, 78, 1, 40, 0xFFEDD2)
         for row in 0..<4 {
@@ -107,18 +122,18 @@ struct FireworkSky: View {
                 p.block(x - i * 5 - frame, 114 - i * 2, 4 - i, 1, 0xFFDD8C, opacity: 0.9)
             }
         }
-        var dog = p
-        dog.context.translateBy(x: CGFloat(x), y: CGFloat(y))
-        dog.context.scaleBy(x: 1.4, y: 1.4)
-        dog.dog(x: 0, y: 0, step: frame, sleeping: false, blink: !running && frame == 2)
+        var runner = p
+        runner.context.translateBy(x: CGFloat(x), y: CGFloat(y))
+        runner.context.scaleBy(x: 1.4, y: 1.4)
+        runner.buddy(buddy, x: 0, y: 0, step: frame, sleeping: false, blink: !running && frame == 2)
         if !caught {
             p.coin(x: 104, y: 69)
             p.sparkle(102, 67, 1 + frame % 2)
         } else {
-            p.coin(x: x + 29, y: y + 17)
+            p.coin(x: x + (corgi ? 29 : 34), y: y + (corgi ? 17 : 16))
             if t < 1.85 { p.sparkle(x + 42, y + 14, 3) }
             if !running {
-                p.heart(x: x + 35, y: 71 - frame)
+                p.heart(x: x + (corgi ? 35 : 36), y: (corgi ? 71 : 68) - frame)
                 p.sparkle(x + 47, 79, 2)
             }
         }

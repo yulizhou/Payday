@@ -2,7 +2,7 @@
   <img src="Resources/Payday.png" width="96" alt="叼着金币的柯基">
 </p>
 <h1 align="center">Payday</h1>
-<p align="center">在 Mac 菜单栏看工资一秒一秒涨，下班和柯基一起放烟花。</p>
+<p align="center">在 Mac 菜单栏看工资一秒一秒涨，下班和喜欢的角色一起放烟花。</p>
 <p align="center">
   <a href="https://github.com/yulizhou/Payday/releases/latest/download/Payday-macOS-arm64.zip"><strong>下载最新版</strong></a> ·
   <a href="https://github.com/yulizhou/Payday/releases/latest">版本说明</a> ·
@@ -21,7 +21,37 @@
 
 - 点开时钟查看日薪、时薪、秒薪和下班倒计时。午休和非工作时间，菜单栏只显示时钟。
 - 支持单休、双休和自定义排班，自动同步中国大陆节假日和调休。
+- 支持切换 9 位像素陪伴角色（柯基与 8 位 AI 娘），联动进度条配色、鼓励语与下班烟花。
 - 工资和作息只保存在本机。共享屏幕前，点一下眼睛就能隐藏金额。
+
+## 陪伴角色
+
+内置默认的**柯基**与 **8 位像素 AI 娘**，在详情页右上角「…」或菜单栏右键的「切换角色」子菜单里即选即切，也可以在「工资与作息」的 3×3 像素面板中挑选，并直接预览下班动画。切换后**四季与时段背景保持不变**，工作进度条配色（适配浅色与深色）、摸头鼓励语和下班烟花会随角色同步变化。
+
+<p align="center">
+  <img src="docs/buddies.png" width="760" alt="9 位像素陪伴角色：日间工作态、夜间睡觉彩蛋与专属进度条配色">
+</p>
+
+| 角色 | 昵称 | 睡觉彩蛋 | 进度条与烟花 |
+| --- | --- | --- | --- |
+| **柯基**（默认） | 小狗 | 趴着打盹 | 随四季渐变 · 爪印烟花 |
+| **DeepSeek 娘** | 大肥鱼 | 扣铁盆，捧白米饭碗 | 钴蓝天蓝渐变 · 星芒烟花 |
+| **Claude 娘** | 克劳迪娅 | 抱星芒皮书 | 暖橙琥珀渐变 · 星芒烟花 |
+| **ChatGPT 娘** | 小白龙 | 抱小云朵流口水 | 紫罗兰薰衣草渐变 · 星芒烟花 |
+| **Gemini 娘** | 哈基米 | 抱大香蕉 | 蓝紫樱粉渐变 · 星芒烟花 |
+| **MiniMax 娘** | 小大 | 怀抱帽顶小章鱼 | 珊瑚玫粉渐变 · 星芒烟花 |
+| **Kimi 娘** | 月月 | 趴在电钢琴上 | 午夜蓝青 / 月光金 · 星芒烟花 |
+| **Grok 娘** | 格罗克 | 额头架红蓝墨镜，横抱巨斧 | 酒红香槟金渐变 · 星芒烟花 |
+| **GLM 娘** | 狐狐 | 拉下睡眼罩，抱赛博鸡蛋 | 黑银电光蓝渐变 · 星芒烟花 |
+
+<details>
+<summary>展开看看 9 位角色的下班庆祝</summary>
+
+<p align="center">
+  <img src="docs/buddies-celebration.png" width="760" alt="9 位角色在夕阳下冲过终点线接住金币，柯基放爪印烟花，AI 娘放星芒烟花">
+</p>
+
+</details>
 
 ## 开始使用
 
@@ -29,4 +59,4 @@
 
 > 打不开的话，在「系统设置 → 隐私与安全性」中选择「仍要打开」即可。没办法，暂时没买开发者账号
 
-[使用指南](docs/guide.md) · [四季风景](docs/all-scenes.png) · [下班动画](docs/clock-out.mp4) · [隐私说明](PRIVACY.md) · [源码构建](docs/development.md) · [MIT 许可](LICENSE)
+[角色图鉴](docs/buddies.png) · [四季风景](docs/all-scenes.png) · [下班动画](docs/clock-out.mp4) · [隐私说明](PRIVACY.md) · [源码构建](docs/development.md) · [MIT 许可](LICENSE)

@@ -271,11 +271,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
         let settings = SettingsView(plan: store.snapshot?.plan, holidays: store.holidays,
                                     showFloating: store.showFloatingWhenHidden,
-                                    celebrate: store.celebrateAtEnd, preview: { [weak self] in self?.previewCelebration() }) {
-            [weak self] plan, showFloating, celebrate in
+                                    celebrate: store.celebrateAtEnd, buddy: store.buddy,
+                                    preview: { [weak self] in self?.showCelebration(automatic: false, buddy: $0) }) {
+            [weak self] plan, showFloating, celebrate, buddy in
             guard let self else { return }
             store.showFloatingWhenHidden = showFloating
             store.celebrateAtEnd = celebrate
+            store.buddy = buddy
             store.save(plan)
             settingsWindow?.close()
             DispatchQueue.main.async { [weak self] in self?.showDashboard() }
@@ -304,10 +306,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     @objc private func previewCelebration() { showCelebration(automatic: false) }
 
-    private func showCelebration(automatic: Bool) {
+    private func showCelebration(automatic: Bool, buddy: Buddy? = nil) {
         closeDashboard()
         celebration?.close()
-        let party = ClockOutPanel(automatic: automatic)
+        let party = ClockOutPanel(automatic: automatic, buddy: buddy ?? store.buddy)
         celebration = party
         party.delegate = self
         if automatic {
@@ -319,6 +321,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     @objc private func privacy() { store.togglePrivacy() }
     @objc private func changeToday() { store.toggleToday() }
+
+    @objc private func chooseBuddy(_ item: NSMenuItem) {
+        if let buddy = item.representedObject as? Buddy { store.buddy = buddy }
+    }
 
     private func actionsMenu(includeOverview: Bool) -> NSMenu {
         let menu = NSMenu(title: "Payday")
@@ -333,6 +339,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         menu.addItem(withTitle: "工资与作息…", action: #selector(openSettings), keyEquivalent: ",").target = self
         if let snapshot = store.snapshot, settingsWindow == nil {
             menu.addItem(withTitle: snapshot.overrideTitle, action: #selector(changeToday), keyEquivalent: "").target = self
+        }
+        if settingsWindow == nil {
+            let buddies = NSMenu(title: "切换角色")
+            for buddy in Buddy.allCases {
+                let item = buddies.addItem(withTitle: buddy.menuTitle, action: #selector(chooseBuddy(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = buddy
+                item.state = buddy == store.buddy ? .on : .off
+                item.image = buddy.menuIcon
+            }
+            menu.addItem(withTitle: buddies.title, action: nil, keyEquivalent: "").submenu = buddies
         }
         menu.addItem(withTitle: "下班庆祝…", action: #selector(previewCelebration), keyEquivalent: "").target = self
         menu.addItem(.separator())

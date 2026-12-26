@@ -11,6 +11,13 @@ final class PaydayStore {
     var showFloatingWhenHidden: Bool {
         didSet { defaults.set(showFloatingWhenHidden, forKey: "showFloatingWhenHidden") }
     }
+    var buddy: Buddy {
+        didSet {
+            guard buddy != oldValue else { return }
+            defaults.set(buddy.rawValue, forKey: "buddy")
+            onChange?()
+        }
+    }
     var celebrateAtEnd: Bool {
         didSet { defaults.set(!celebrateAtEnd, forKey: "skipClockOut") }
     }
@@ -21,6 +28,7 @@ final class PaydayStore {
         self.defaults = defaults
         holidays = HolidayStore(defaults: defaults, client: holidayClient, now: now)
         celebrateAtEnd = !defaults.bool(forKey: "skipClockOut")
+        buddy = Buddy(rawValue: defaults.string(forKey: "buddy") ?? "") ?? .corgi
         hidden = defaults.bool(forKey: "hideAmounts")
         showFloatingWhenHidden = defaults.bool(forKey: "showFloatingWhenHidden")
         if let data = defaults.data(forKey: "payPlan"),

@@ -6,7 +6,8 @@ struct SettingsView: View {
     @State private var week: Week
     @State private var showCalendar = false
     @State private var celebrate: Bool
-    let preview: () -> Void
+    @State private var buddy: Buddy
+    let preview: (Buddy) -> Void
     @State private var showFloating: Bool
     @State private var draft: PayPlan
     @State private var salary: String
@@ -15,13 +16,15 @@ struct SettingsView: View {
     @FocusState private var focusSalary: Bool
     let firstRun: Bool
     let holidays: HolidayStore
-    let save: (PayPlan, Bool, Bool) -> Void
+    let save: (PayPlan, Bool, Bool, Buddy) -> Void
     let cancel: () -> Void
 
-    init(plan: PayPlan?, holidays: HolidayStore, showFloating: Bool, celebrate: Bool, preview: @escaping () -> Void,
-         save: @escaping (PayPlan, Bool, Bool) -> Void, cancel: @escaping () -> Void) {
+    init(plan: PayPlan?, holidays: HolidayStore, showFloating: Bool, celebrate: Bool,
+         buddy: Buddy = .corgi, preview: @escaping (Buddy) -> Void,
+         save: @escaping (PayPlan, Bool, Bool, Buddy) -> Void, cancel: @escaping () -> Void) {
         self.holidays = holidays
         self.preview = preview
+        _buddy = State(initialValue: buddy)
         _celebrate = State(initialValue: celebrate)
         let initial = plan ?? PayPlan()
         _showFloating = State(initialValue: showFloating)
@@ -58,7 +61,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 11) {
                 BuddyIcon().frame(width: 58, height: 58)
                 VStack(alignment: .leading, spacing: 4) {
@@ -68,7 +71,7 @@ struct SettingsView: View {
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
-            VStack(spacing: 12) {
+            VStack(spacing: 7) {
                 HStack {
                     Text("月薪").fontWeight(.medium)
                     Spacer()
@@ -113,8 +116,10 @@ struct SettingsView: View {
                         Text("天")
                     }
                 }.frame(height: 23)
-            }.padding(16).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 15))
-            VStack(alignment: .leading, spacing: 13) {
+            }
+            .padding(.horizontal, 11).padding(.vertical, 9)
+            .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 15))
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(week == .five ? "周一至周五" : week == .six ? "周一至周六" : "每周工作 \(draft.weekdays.count) 天")
                         .fontWeight(.medium)
@@ -143,7 +148,9 @@ struct SettingsView: View {
                     Spacer()
                     Button("休假与补班…") { showCalendar = true }
                 }
-            }.padding(16).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 15))
+            }
+            .padding(.horizontal, 11).padding(.vertical, 9)
+            .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 15))
             Group {
                 if let hint {
                     HStack {
@@ -156,10 +163,11 @@ struct SettingsView: View {
                     RateStrip(snapshot: PaySnapshot(plan: result, now: .now, holidays: holidays.calendar))
                 }
             }.frame(height: 66)
+            BuddyPicker(selection: $buddy)
             HStack {
                 Toggle("下班时自动庆祝", isOn: $celebrate).toggleStyle(.checkbox)
                 Spacer()
-                Button(action: preview) { Label("预览下班动画", systemImage: "sparkles") }
+                Button { preview(buddy) } label: { Label("预览下班动画", systemImage: "sparkles") }
             }
             Toggle("计薪时菜单栏放不下金额，显示悬浮窗", isOn: $showFloating)
                 .toggleStyle(.checkbox)
@@ -167,14 +175,14 @@ struct SettingsView: View {
                 Spacer()
                 Button("取消", action: cancel).keyboardShortcut(.cancelAction)
                 Button(firstRun ? "开始计薪" : "保存") {
-                    if hint == nil { save(result, showFloating, celebrate) }
+                    if hint == nil { save(result, showFloating, celebrate, buddy) }
                 }
                 .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
                 .disabled(hint != nil)
             }.controlSize(.large)
         }
         .textFieldStyle(.roundedBorder)
-        .padding(.horizontal, 22).padding(.top, 10).padding(.bottom, 20)
+        .padding(.horizontal, 22).padding(.top, 10).padding(.bottom, 12)
         .frame(width: 424)
         .background(.regularMaterial)
         .onAppear { focusSalary = firstRun }
@@ -231,5 +239,52 @@ struct SettingsView: View {
         return DatePicker(label, selection: binding, displayedComponents: .hourAndMinute)
             .datePickerStyle(.field).labelsHidden().fixedSize()
             .environment(\.locale, Locale(identifier: "en_GB"))
+    }
+}
+
+private struct BuddyPicker: View {
+    @Binding var selection: Buddy
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 5) {
+            HStack {
+                Text("陪伴角色").fontWeight(.medium)
+                Spacer()
+                Text(selection.menuTitle).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 5) {
+                ForEach(Buddy.allCases, id: \.self) { buddy in
+                    card(buddy)
+                }
+            }
+        }
+    }
+
+    private func card(_ buddy: Buddy) -> some View {
+        let selected = buddy == selection
+        let tint = buddy == .corgi ? Color(hex: 0xE88725) : buddy.progress(season: .spring, scheme: scheme).text
+        let shape = RoundedRectangle(cornerRadius: 8)
+        return Button {
+            selection = buddy
+        } label: {
+            HStack(spacing: 5) {
+                Canvas { context, _ in
+                    PixelArt(context: context).buddy(buddy, x: 0, y: 26 - buddy.spriteHeight,
+                                                     step: 2, sleeping: false, blink: false)
+                }.frame(width: 32, height: 26)
+                Text(buddy.title).font(.system(size: 11, weight: .medium))
+                    .lineLimit(1).minimumScaleFactor(0.85)
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, minHeight: 32)
+            .background(selected ? tint.opacity(0.14) : Color.primary.opacity(0.045), in: shape)
+            .overlay(shape.strokeBorder(selected ? tint : Color.primary.opacity(0.08), lineWidth: selected ? 2 : 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(buddy.menuTitle)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(buddy.menuTitle)
     }
 }
