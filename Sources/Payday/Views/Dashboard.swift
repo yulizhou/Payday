@@ -11,6 +11,7 @@ struct Dashboard: View {
         if let snapshot = store.snapshot {
             VStack(spacing: 0) {
                 EarningsHero(snapshot: snapshot, hidden: store.hidden, cheers: $cheers,
+                             hasUpdate: store.updates.newVersion != nil,
                              togglePrivacy: store.togglePrivacy, showMenu: showMenu, buddy: store.buddy)
                 DayProgress(snapshot: snapshot, buddy: store.buddy)
                     .padding(.horizontal, 21)
@@ -51,6 +52,7 @@ struct EarningsHero: View {
     let snapshot: PaySnapshot
     let hidden: Bool
     @Binding var cheers: Int
+    var hasUpdate = false
     let togglePrivacy: () -> Void
     let showMenu: (CGRect) -> Void
     var buddy: Buddy = .corgi
@@ -81,8 +83,15 @@ struct EarningsHero: View {
                     Spacer()
                     action(hidden ? "eye.slash.fill" : "eye.fill", hidden ? "显示金额" : "隐藏金额", togglePrivacy)
                     GeometryReader { menuButton in
-                        action("ellipsis", "设置与更多操作") {
+                        action("ellipsis", hasUpdate ? "设置与更多操作，有新版本" : "设置与更多操作") {
                             showMenu(menuButton.frame(in: .global))
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            if hasUpdate {
+                                Circle().fill(.orange).frame(width: 7, height: 7)
+                                    .overlay(Circle().stroke(.white, lineWidth: 1))
+                                    .allowsHitTesting(false).accessibilityHidden(true)
+                            }
                         }
                     }.frame(width: 29, height: 29)
                 }.lineLimit(1).padding(.trailing, 15)

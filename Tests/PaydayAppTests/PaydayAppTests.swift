@@ -31,6 +31,16 @@ final class PaydayAppTests: XCTestCase {
         XCTAssertEqual(titles, ["0.000", "0.007", "0.014", "0.021", "0.028"])
     }
 
+    func testActualMonthlyDisplay() {
+        var plan = PayPlan()
+        plan.monthly = 30_000
+        plan.actualMonthly = 21_750
+        let now = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 10))!
+        let snapshot = PaySnapshot(plan: plan, now: now)
+        XCTAssertEqual(Display.menuTitle(snapshot, hidden: false), "¥125.00")
+        XCTAssertEqual(Display.earnings(snapshot), "125.00")
+    }
+
     func testOnlyShowMoneyWhileWorking() {
         var plan = PayPlan()
         plan.monthly = 21750
@@ -93,15 +103,226 @@ final class PaydayAppTests: XCTestCase {
         XCTAssertNil(store.snapshot)
         var plan = PayPlan()
         plan.monthly = 21750
+        plan.actualMonthly = 18_500
         store.save(plan)
+        XCTAssertEqual(PaydayStore(defaults: defaults).snapshot?.plan, plan)
         store.togglePrivacy()
         store.toggleToday()
         let restored = PaydayStore(defaults: defaults)
         XCTAssertEqual(restored.snapshot?.plan.monthly, 21750)
+        XCTAssertEqual(restored.snapshot?.plan.actualMonthly, 18_500)
         XCTAssertTrue(restored.hidden)
         XCTAssertEqual(restored.snapshot?.plan.exceptions.count, 1)
         restored.toggleToday()
         XCTAssertEqual(restored.snapshot?.plan, plan)
+    }
+
+    @MainActor
+    func testSettingsActualMonthly() throws {
+        guard let output = ProcessInfo.processInfo.environment["PAYDAY_PREVIEWS"] else {
+            throw XCTSkip("Requires a desktop session.")
+        }
+        let suite = "Payday.tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PaydayStore(defaults: defaults)
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.finishLaunching()
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.15)) }
+
+        let directory = URL(fileURLWithPath: output, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        func edit(_ field: NSTextField, _ value: String) throws {
+            field.selectText(nil)
+            settle()
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            XCTAssertTrue(field.window?.firstResponder === editor)
+            editor.selectAll(nil)
+            if value.isEmpty { editor.deleteBackward(nil) }
+            else { editor.insertText(value, replacementRange: editor.selectedRange()) }
+            settle()
+            XCTAssertTrue(field.currentEditor() === editor)
+            XCTAssertEqual(editor.string, value)
+        }
+
+        func capture(_ window: NSWindow, _ name: String, button: AnyObject) throws {
+            let view = try XCTUnwrap(window.contentView)
+            let screen = try XCTUnwrap(window.screen)
+            print("\(name) window \(window.frame.size), content \(view.bounds.size), visible screen \(screen.visibleFrame.size)")
+            XCTAssertTrue(screen.visibleFrame.contains(window.frame))
+            XCTAssertTrue(window.convertToScreen(view.convert(view.bounds, to: nil)).contains(button.accessibilityFrame()))
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let srgb = try XCTUnwrap(bitmap.converting(to: .sRGB, renderingIntent: .default))
+            let png = try XCTUnwrap(srgb.representation(using: .png, properties: [:]))
+            try png.write(to: directory.appendingPathComponent(name + ".png"))
+        }
+
+        func open(_ plan: PayPlan?, pressReturn: Bool = false,
+                  _ interact: (NSWindow, NSTextField, NSTextField, AnyObject) throws -> Void) throws -> PayPlan {
+            var saved: PayPlan?
+            let settings = SettingsView(plan: plan, holidays: store.holidays, showFloating: false,
+                                        celebrate: true, preview: { _ in }, save: { plan, _, _, _ in
+                saved = plan
+                store.save(plan)
+            }, cancel: {})
+            let window = NSWindow(contentViewController: NSHostingController(rootView: settings))
+            window.styleMask = [.titled, .closable]
+            window.title = "Payday"
+            window.titlebarAppearsTransparent = true
+            window.isReleasedWhenClosed = false
+            window.center()
+            app.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            defer { window.close() }
+            let view = try XCTUnwrap(window.contentView)
+            // SwiftUI builds the accessibility tree lazily.
+            settle()
+            let deadline = Date().addingTimeInterval(2)
+            while view.accessibilityChildren()?.isEmpty != false && Date() < deadline { settle() }
+            settle()
+            let children = try XCTUnwrap(view.accessibilityChildren())
+            func field(_ label: String) throws -> NSTextField {
+                let cell = children.compactMap { $0 as? NSTextFieldCell }.first { $0.accessibilityLabel() == label }
+                return try XCTUnwrap(cell?.controlView as? NSTextField)
+            }
+            let label = plan == nil ? "开始计薪" : "保存"
+            let button = try XCTUnwrap(children.last { ($0 as AnyObject).accessibilityLabel?() == label }) as AnyObject
+            try interact(window, field("月薪，元"), field("实际每月到手，元"), button)
+            XCTAssertNil(saved)
+            XCTAssertTrue(button.isAccessibilityEnabled())
+            if pressReturn {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+                XCTAssertTrue(window.performKeyEquivalent(with: event))
+            } else {
+                XCTAssertTrue(button.accessibilityPerformPress())
+            }
+            settle()
+            let result = try XCTUnwrap(saved)
+            XCTAssertEqual(PaydayStore(defaults: defaults).snapshot?.plan, result)
+            return result
+        }
+
+        let initial = try open(nil) { _, salary, actual, _ in
+            try edit(salary, "30000")
+            XCTAssertEqual(actual.stringValue, "30000")
+        }
+        XCTAssertEqual(initial.monthly, 30_000)
+        XCTAssertNil(initial.actualMonthly)
+
+        let manual = try open(initial) { _, salary, actual, _ in
+            try edit(actual, "21750")
+            try edit(salary, "32000")
+            XCTAssertEqual(actual.stringValue, "21750")
+        }
+        XCTAssertEqual(manual.monthly, 32_000)
+        XCTAssertEqual(manual.actualMonthly, 21_750)
+        XCTAssertEqual(store.snapshot?.daily, 1000)
+        XCTAssertEqual(store.snapshot?.hourly, 125)
+
+        let cleared = try open(manual, pressReturn: true) { window, salary, actual, button in
+            XCTAssertEqual(salary.stringValue, "32000")
+            XCTAssertEqual(actual.stringValue, "21750")
+            try capture(window, "settings", button: button)
+            try edit(salary, "33000")
+            XCTAssertEqual(actual.stringValue, "21750")
+            try edit(actual, "")
+        }
+        XCTAssertEqual(cleared.monthly, 33_000)
+        XCTAssertNil(cleared.actualMonthly)
+
+        let followed = try open(manual) { _, salary, actual, _ in
+            try edit(actual, "")
+            salary.selectText(nil)
+            settle()
+            XCTAssertNil(actual.currentEditor())
+            XCTAssertEqual(actual.stringValue, "32000")
+            try edit(salary, "31000")
+            XCTAssertEqual(actual.stringValue, "31000")
+        }
+        XCTAssertEqual(followed.monthly, 31_000)
+        XCTAssertNil(followed.actualMonthly)
+
+        var custom = manual
+        custom.weekdays = [2, 3, 4, 5, 7]
+        let higher = try open(custom) { window, _, actual, button in
+            try capture(window, "settings-custom", button: button)
+            for invalid in ["abc", "0"] {
+                try edit(actual, invalid)
+                XCTAssertFalse(button.isAccessibilityEnabled())
+            }
+            try edit(actual, "35000")
+        }
+        XCTAssertEqual(higher.actualMonthly, 35_000)
+    }
+
+    @MainActor
+    func testCelebrationDismissal() throws {
+        guard ProcessInfo.processInfo.environment["PAYDAY_PREVIEWS"] != nil else {
+            throw XCTSkip("Requires a desktop session.")
+        }
+        let suite = "Payday.tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.finishLaunching()
+        let delegate = AppDelegate(store: PaydayStore(defaults: defaults))
+        let receiver = ClickReceiver()
+        let target = receiver.showPanel()
+        defer { target.close() }
+
+        func show(automatic: Bool) throws -> ClockOutPanel {
+            delegate.showCelebration(automatic: automatic)
+            let party = try XCTUnwrap(app.windows.first { $0 is ClockOutPanel && $0.isVisible } as? ClockOutPanel)
+            XCTAssertEqual(party.clickMonitors.count, 2)
+            return party
+        }
+        for automatic in [true, false] {
+            let party = try show(automatic: automatic)
+            defer { if party.isVisible { party.close() } }
+            if automatic { XCTAssertFalse(party.isKeyWindow) }
+            // Releasing the opening click and interacting with the card must leave it visible.
+            try sendMouse(.leftMouseUp, to: target)
+            try click(party)
+            try click(party, at: NSPoint(x: 120, y: 170))
+            XCTAssertTrue(party.isVisible)
+            try click(target, right: !automatic)
+            XCTAssertFalse(party.isVisible, "Outside click, automatic: \(automatic)")
+            XCTAssertTrue(party.clickMonitors.isEmpty)
+        }
+        XCTAssertEqual(receiver.clicks, [.leftMouseDown, .rightMouseDown])
+
+        weak var replaced: ClockOutPanel?
+        try autoreleasepool {
+            let automatic = try show(automatic: true)
+            replaced = automatic
+            let preview = try show(automatic: false)
+            XCTAssertFalse(automatic.isVisible)
+            XCTAssertTrue(automatic.clickMonitors.isEmpty)
+            XCTAssertTrue(preview.isVisible)
+            let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: preview.windowNumber, context: nil,
+                characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+            app.sendEvent(escape)
+            XCTAssertFalse(preview.isVisible)
+            XCTAssertTrue(preview.clickMonitors.isEmpty)
+        }
+        let deadline = Date().addingTimeInterval(2)
+        while replaced != nil && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.025))
+        }
+        XCTAssertNil(replaced)
+
+        let reopened = try show(automatic: false)
+        defer { if reopened.isVisible { reopened.close() } }
+        try click(reopened, at: NSPoint(x: reopened.frame.width - 24, y: reopened.frame.height - 24))
+        XCTAssertFalse(reopened.isVisible)
+        XCTAssertTrue(reopened.clickMonitors.isEmpty)
     }
 
     @MainActor
@@ -123,13 +344,8 @@ final class PaydayAppTests: XCTestCase {
         delegate.installStatusItem()
 
         // A panel that doesn't take key focus reproduces the missed outside click.
-        let target = NSPanel(contentRect: NSRect(x: 50, y: 100, width: 48, height: 48),
-                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        target.isReleasedWhenClosed = false
-        target.becomesKeyOnlyIfNeeded = true
         let receiver = ClickReceiver()
-        target.contentView = receiver
-        target.orderFrontRegardless()
+        let target = receiver.showPanel()
         defer {
             target.close()
             delegate.closeDashboard()
@@ -148,17 +364,6 @@ final class PaydayAppTests: XCTestCase {
             }
             XCTAssertNil(delegate.dashboardView)
         }
-        func click(_ window: NSWindow, right: Bool = false) throws {
-            let down: NSEvent.EventType = right ? .rightMouseDown : .leftMouseDown
-            for type in [down, right ? .rightMouseUp : .leftMouseUp] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: 20, y: 20),
-                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                    clickCount: 1, pressure: type == down ? 1 : 0))
-                app.sendEvent(event)
-            }
-        }
-
         for hidden in [false, true] {
             delegate.item.button?.isHidden = hidden
             let window = try openDashboard()
@@ -199,6 +404,21 @@ final class PaydayAppTests: XCTestCase {
         delegate.applicationDidResignActive(Notification(name: NSApplication.didResignActiveNotification))
         waitForClose()
         XCTAssertEqual(store.snapshot?.plan, plan)
+    }
+
+    @MainActor
+    func testUpdateMenuTitle() throws {
+        let suite = "Payday.tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for version in [nil, "99.1.0"] {
+            defaults.set(version, forKey: "availableVersion")
+            let delegate = AppDelegate(store: PaydayStore(defaults: defaults))
+            for overview in [true, false] {
+                let titles = delegate.actionsMenu(includeOverview: overview).items.filter { !$0.isSeparatorItem }.map(\.title)
+                XCTAssertEqual(titles.suffix(3), ["下班庆祝…", version == nil ? "检查更新…" : "更新到 99.1.0…", "退出 Payday"])
+            }
+        }
     }
 
     @MainActor
@@ -246,7 +466,7 @@ final class PaydayAppTests: XCTestCase {
         let original = try XCTUnwrap(store.snapshot)
         let menu = try pressMenuButton()
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["工资与作息…", original.overrideTitle, "切换角色", "下班庆祝…", "退出 Payday"])
+                       ["工资与作息…", original.overrideTitle, "切换角色", "下班庆祝…", "检查更新…", "退出 Payday"])
         let buddies = try XCTUnwrap(menu.item(withTitle: "切换角色")?.submenu)
         XCTAssertEqual(buddies.items.map(\.title), Buddy.allCases.map(\.menuTitle))
         XCTAssertEqual(buddies.items.filter { $0.state == .on }.map(\.title), ["柯基"])
@@ -264,7 +484,10 @@ final class PaydayAppTests: XCTestCase {
         next.performActionForItem(at: next.indexOfItem(withTitle: "下班庆祝…"))
         RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         let party = try XCTUnwrap(app.windows.first { $0 is ClockOutPanel && $0.isVisible })
-        party.close()
+        let status = try XCTUnwrap(delegate.item.button?.window)
+        try sendMouse(.otherMouseDown, to: status)
+        try sendMouse(.otherMouseUp, to: status)
+        XCTAssertFalse(party.isVisible)
         XCTAssertTrue(delegate.applicationShouldHandleReopen(app, hasVisibleWindows: false))
         RunLoop.main.run(until: Date().addingTimeInterval(0.55))
         try selectSettings(pressMenuButton(), on: delegate)
@@ -421,13 +644,7 @@ final class PaydayAppTests: XCTestCase {
         let window = try XCTUnwrap(view.window)
         // Deliver a complete click to the test window only, without moving the system pointer.
         let point = NSPoint(x: view.bounds.maxX - 30, y: view.isFlipped ? 30 : view.bounds.maxY - 30)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil),
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
-            NSApp.sendEvent(event)
-        }
+        try click(window, at: view.convert(point, to: nil))
         return try XCTUnwrap(delegate.statusMenu)
     }
 
@@ -471,8 +688,35 @@ final class PaydayAppTests: XCTestCase {
     }
 }
 
+@MainActor
+private func sendMouse(_ type: NSEvent.EventType, to window: NSWindow, at point: NSPoint = NSPoint(x: 20, y: 20)) throws {
+    let down = type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown
+    let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point,
+        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+        clickCount: 1, pressure: down ? 1 : 0))
+    NSApp.sendEvent(event)
+}
+
+@MainActor
+private func click(_ window: NSWindow, at point: NSPoint = NSPoint(x: 20, y: 20), right: Bool = false) throws {
+    try sendMouse(right ? .rightMouseDown : .leftMouseDown, to: window, at: point)
+    try sendMouse(right ? .rightMouseUp : .leftMouseUp, to: window, at: point)
+}
+
 private final class ClickReceiver: NSView {
     var clicks: [NSEvent.EventType] = []
+
+    func showPanel() -> NSPanel {
+        let panel = NSPanel(contentRect: NSRect(x: 50, y: 100, width: 48, height: 48),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.contentView = self
+        panel.orderFrontRegardless()
+        return panel
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { clicks.append(event.type) }
     override func rightMouseDown(with event: NSEvent) { clicks.append(event.type) }

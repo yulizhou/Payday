@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         return nil
     }
     private var celebration: ClockOutPanel?
+    private(set) var updateWindow: NSWindow?
+    private var finishingInstall = false
     private(set) var settingsWindow: NSWindow?
     private(set) var statusMenu: NSMenu?
     private(set) var item: NSStatusItem!
@@ -38,6 +40,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private var missedFrames = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        store.updates.onBeginInstall = { [weak self] in
+            self?.statusMenu?.cancelTrackingWithoutAnimation()
+            self?.statusMenu = nil
+            self?.timer?.invalidate()
+            self?.amountPanel?.orderOut(nil)
+            self?.celebration?.close()
+            self?.closeDashboard()
+        }
+        store.updates.onInstallReverted = { [weak self] in self?.schedule() }
+        store.updates.onFinishInstall = { [weak self] in
+            self?.finishingInstall = true
+            NSApp.terminate(nil)
+        }
+        if CommandLine.arguments.contains("--updated") {
+            store.updates.markUpdated()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.openUpdates(triggerCheck: false)
+            }
+        }
         installCommands()
         store.onClockOut = { [weak self] in self?.showCelebration(automatic: true) }
         installStatusItem()
@@ -49,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         NotificationCenter.default.addObserver(self, selector: #selector(resume),
             name: .NSSystemTimeZoneDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(checkHolidays),
+            name: .NSCalendarDayChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(checkUpdatesIfDue),
             name: .NSCalendarDayChanged, object: nil)
         if store.snapshot == nil { openSettings() }
         if CommandLine.arguments.contains("--verify") {
@@ -97,18 +120,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     @objc private func resume() {
+        guard !store.updates.isInstalling else { return }
         store.update()
         schedule()
     }
 
     @objc private func checkHolidays() {
+        guard !store.updates.isInstalling else { return }
         Task { [store] in
             await store.holidays.checkIfDue()
+            guard !store.updates.isInstalling else { return }
             store.update()
         }
     }
 
+    @objc private func checkUpdatesIfDue() {
+        guard !CommandLine.arguments.contains("--verify") else { return }
+        // Resuming the timer after rollback must not replace the error or backup path.
+        if updateWindow != nil, case .failed = store.updates.phase { return }
+        Task { [store] in await store.updates.checkIfDue() }
+    }
+
     private func schedule() {
+        guard !store.updates.isInstalling else { return }
+        checkUpdatesIfDue()
         checkHolidays()
         timer?.invalidate()
         let next = floor(Date().timeIntervalSinceReferenceDate) + 1
@@ -130,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     private func refreshTitle() {
+        guard !store.updates.isInstalling else { return }
         guard let button = item.button else { return }
         let title = Display.menuTitle(store.snapshot, hidden: store.hidden)
         if button.title != title {
@@ -157,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     func handleStatusClick(_ type: NSEvent.EventType?, modifiers: NSEvent.ModifierFlags) {
+        if store.updates.isInstalling { openUpdates(triggerCheck: false); return }
         if type == .rightMouseUp || modifiers.contains(.control) {
             showMenu(at: NSEvent.mouseLocation)
         } else if dashboardView != nil {
@@ -167,6 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     @objc private func openOverview() {
+        if store.updates.isInstalling { openUpdates(triggerCheck: false); return }
         if store.snapshot == nil || settingsWindow != nil {
             openSettings()
         } else {
@@ -175,6 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     private func showDashboard() {
+        guard !store.updates.isInstalling else { return }
         guard let button = item.button, dashboardView == nil else { return }
         store.update()
         amountPanel?.orderOut(nil)
@@ -262,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     @objc private func openSettings() {
+        if store.updates.isInstalling { openUpdates(triggerCheck: false); return }
         closeDashboard()
         NSApp.activate()
         if let settingsWindow {
@@ -291,13 +331,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         window.delegate = self
         window.center()
         settingsWindow = window
+        store.updates.settingsWindowOpen = true
         window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func checkForUpdates() { openUpdates() }
+
+    func openUpdates(triggerCheck: Bool = true) {
+        closeDashboard()
+        NSApp.activate()
+        if updateWindow == nil {
+            let view = UpdateView(updates: store.updates) { [weak self] in self?.updateWindow?.performClose(nil) }
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.styleMask = [.titled, .closable]
+            window.title = "Payday 更新"
+            window.titlebarAppearsTransparent = true
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.center()
+            updateWindow = window
+        }
+        updateWindow?.makeKeyAndOrderFront(nil)
+        if triggerCheck {
+            Task { [store] in await store.updates.check() }
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender !== updateWindow || !store.updates.isInstalling
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if store.updates.isInstalling && !finishingInstall { return .terminateCancel }
+        store.updates.terminateCleanup()
+        return .terminateNow
     }
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         if window === celebration { celebration = nil }
-        if window === settingsWindow { settingsWindow = nil }
+        if window === settingsWindow {
+            settingsWindow = nil
+            store.updates.settingsWindowOpen = false
+        }
+        if window === updateWindow {
+            store.updates.cancel()
+            store.updates.cleanupStaging()
+            updateWindow = nil
+        }
         if window === panel {
             stopMonitoringDashboardClicks()
             panel = nil
@@ -306,7 +387,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     @objc private func previewCelebration() { showCelebration(automatic: false) }
 
-    private func showCelebration(automatic: Bool, buddy: Buddy? = nil) {
+    func showCelebration(automatic: Bool, buddy: Buddy? = nil) {
+        guard !store.updates.isInstalling else { return }
         closeDashboard()
         celebration?.close()
         let party = ClockOutPanel(automatic: automatic, buddy: buddy ?? store.buddy)
@@ -317,16 +399,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         } else {
             party.makeKeyAndOrderFront(nil)
         }
+        party.monitorOutsideClicks()
     }
 
-    @objc private func privacy() { store.togglePrivacy() }
-    @objc private func changeToday() { store.toggleToday() }
+    @objc private func privacy() {
+        guard !store.updates.isInstalling else { return }
+        store.togglePrivacy()
+    }
+    @objc private func changeToday() {
+        guard !store.updates.isInstalling else { return }
+        store.toggleToday()
+    }
 
     @objc private func chooseBuddy(_ item: NSMenuItem) {
+        guard !store.updates.isInstalling else { return }
         if let buddy = item.representedObject as? Buddy { store.buddy = buddy }
     }
 
-    private func actionsMenu(includeOverview: Bool) -> NSMenu {
+    func actionsMenu(includeOverview: Bool) -> NSMenu {
         let menu = NSMenu(title: "Payday")
         if includeOverview, store.snapshot != nil {
             if settingsWindow == nil {
@@ -352,6 +442,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             menu.addItem(withTitle: buddies.title, action: nil, keyEquivalent: "").submenu = buddies
         }
         menu.addItem(withTitle: "下班庆祝…", action: #selector(previewCelebration), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        let title = store.updates.newVersion.map { "更新到 \($0)…" } ?? "检查更新…"
+        menu.addItem(withTitle: title, action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 Payday", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return menu
@@ -407,6 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         let appMenu = NSMenu()
         main.addItem(withTitle: "Payday", action: nil, keyEquivalent: "").submenu = appMenu
         appMenu.addItem(withTitle: "工资与作息…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: "退出 Payday", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = NSMenu(title: "编辑")
         main.addItem(withTitle: "编辑", action: nil, keyEquivalent: "").submenu = edit

@@ -3,6 +3,8 @@ set -euo pipefail
 
 MODE="${1:-run}"
 APP_NAME="Payday"
+VERSION="1.6.0"
+BUILD="12"
 BUNDLE_ID="app.payday.menubar"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -30,6 +32,7 @@ if [[ ! -f Resources/Payday.icns || ! -f Resources/Payday.png || Sources/Payday/
     cp .build/Payday.iconset/icon_512x512@2x.png Resources/Payday.png
     iconutil -c icns .build/Payday.iconset -o Resources/Payday.icns
 fi
+rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_CONTENTS/MacOS" "$APP_CONTENTS/Resources"
 install -m 755 "$BUILD_BINARY" "$APP_BINARY"
 if [[ "$CONFIG" == release ]]; then
@@ -48,8 +51,8 @@ cat > "$APP_CONTENTS/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>Payday.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
-  <key>CFBundleShortVersionString</key><string>1.5.0</string>
-  <key>CFBundleVersion</key><string>11</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>

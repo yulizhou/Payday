@@ -5,6 +5,7 @@ import PaydayCore
 @Observable @MainActor
 final class PaydayStore {
     private let defaults: UserDefaults
+    let updates: UpdateStore
     let holidays: HolidayStore
     private(set) var snapshot: PaySnapshot?
     private(set) var hidden: Bool
@@ -24,8 +25,10 @@ final class PaydayStore {
     @ObservationIgnored var onClockOut: (() -> Void)?
     @ObservationIgnored var onChange: (() -> Void)?
 
-    init(defaults: UserDefaults = .standard, holidayClient: HolidayClient = .live, now: Date = .now) {
+    init(defaults: UserDefaults = .standard, holidayClient: HolidayClient = .live,
+         updateClient: UpdateClient = .live, updateInstaller: UpdateInstaller = .live, now: Date = .now) {
         self.defaults = defaults
+        updates = UpdateStore(defaults: defaults, client: updateClient, installer: updateInstaller)
         holidays = HolidayStore(defaults: defaults, client: holidayClient, now: now)
         celebrateAtEnd = !defaults.bool(forKey: "skipClockOut")
         buddy = Buddy(rawValue: defaults.string(forKey: "buddy") ?? "") ?? .corgi

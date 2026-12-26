@@ -18,7 +18,7 @@ public struct PaySnapshot: Sendable {
 
     public var isWorkday: Bool { phase != .dayOff }
     public var divisor: Decimal { plan.fixedDays ?? Decimal(scheduledDays) }
-    public var daily: Decimal { divisor > 0 ? plan.monthly / divisor : 0 }
+    public var daily: Decimal { divisor > 0 ? plan.effectiveMonthly / divisor : 0 }
     public var hourly: Decimal { daily * 3600 / Decimal(plan.workSeconds) }
     public var perSecond: Decimal { daily / Decimal(plan.workSeconds) }
     public var progress: Double { Double(elapsed) / Double(plan.workSeconds) }

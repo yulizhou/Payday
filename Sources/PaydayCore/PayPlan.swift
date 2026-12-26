@@ -6,6 +6,7 @@ public struct PayPlan: Codable, Equatable, Sendable {
     public static let singleWeekend: Set<Int> = [2, 3, 4, 5, 6, 7]
 
     public var monthly: Decimal = 0
+    public var actualMonthly: Decimal?
     public var fixedDays: Decimal? = 21.75
     public var weekdays = doubleWeekend {
         didSet {
@@ -23,6 +24,8 @@ public struct PayPlan: Codable, Equatable, Sendable {
 
     public init() {}
 
+    public var effectiveMonthly: Decimal { actualMonthly ?? monthly }
+
     public var suggestedDays: Decimal {
         Decimal(weekdays.count) * 21.75 / 5
     }
@@ -33,6 +36,9 @@ public struct PayPlan: Codable, Equatable, Sendable {
 
     public var validationError: String? {
         if !(monthly > 0 && monthly <= 99_999_999.99) { return "月薪应大于 0，且小于 1 亿元。" }
+        if let actual = actualMonthly, !(actual > 0 && actual <= 99_999_999.99) {
+            return "实际每月到手应大于 0，且小于 1 亿元。"
+        }
         if weekdays.isEmpty || !weekdays.isSubset(of: 1...7) { return "请至少选择一个工作日。" }
         if let days = fixedDays, !(days >= 1 && days <= 31) { return "折算天数应在 1 到 31 之间。" }
         if start < 0 || end >= 24 * 60 || start >= end { return "下班时间需要晚于上班时间，且在同一天。" }
