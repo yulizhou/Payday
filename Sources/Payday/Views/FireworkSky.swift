@@ -21,17 +21,17 @@ struct FireworkSky: View {
             Canvas { context, size in
                 context.scaleBy(x: 2, y: 2)
                 let art = PixelArt(context: context)
-                let t = still ? 2.65 : time
+                let beat = CelebrationBeat(time: time, leave: exitTime, still: still)
                 let colors = buddy.fireworks
-                for (i, original) in Self.finale.enumerated() {
+                for (i, original) in Self.finale.prefix(still ? 4 : Self.finale.count).enumerated() {
                     let shot = buddy == .corgi ? original : Burst(point: original.point, start: original.start,
                                                                   color: colors[i % colors.count], paw: original.paw)
-                    firework(art, shot: shot, age: still ? 0.72 : t - shot.start, seed: i)
+                    firework(art, shot: shot, age: still ? 0.72 : beat.time - shot.start, seed: i)
                 }
                 for shot in bursts {
                     firework(art, shot: shot, age: still ? 0.66 : time - shot.start, seed: 7)
                 }
-                race(art, time: t)
+                art.celebrate(buddy, beat)
             }
         }
         .frame(width: 432, height: 266)
@@ -61,7 +61,9 @@ struct FireworkSky: View {
         let spread = 1 - exp(-3.6 * age)
         let drop = 7 * age * age
         if age < 0.15 { p.sparkle(x, y, 3, 0xFFFEDE) }
-        if shot.paw && buddy != .corgi {
+        if shot.paw, let rows = PixelArt.fireworkGlyphs[buddy] {
+            p.fireworkGlyph(rows, x: x, y: y + Int(drop), spread: spread, color: shot.color, life: life)
+        } else if shot.paw && buddy == .gemini {
             let cy = y + Int(drop)
             let radius = max(1, Int(14 * spread))
             for dy in -radius...radius {
@@ -90,51 +92,6 @@ struct FireworkSky: View {
             p.block(px, py, size, size, i % 5 == 0 ? 0xFFFBDF : shot.color, opacity: life)
             if !shot.paw || age < 0.65 {
                 p.block(px - Int(cos(angle) * 3), py - Int(sin(angle) * 3), 1, 1, shot.color, opacity: life * 0.7)
-            }
-        }
-    }
-
-    private func race(_ p: PixelArt, time t: Double) {
-        let leave = exitTime ?? 0
-        let running = t < 2.12 || exitTime != nil
-        let jump = min(1, max(0, (t - 0.9) / 0.94))
-        let height = 4 * 28 * jump * (1 - jump)
-        let frame = Int(t * (running ? 11 : 4)) % 4
-        let travel = min(1, t / 2.12)
-        let x = Int(-39 + 176 * travel + (266 - 176 * travel) * pow(leave / 0.9, 2))
-        let corgi = buddy == .corgi
-        let bounce = running && frame % 2 == 1 ? (corgi ? 2 : 1) : 0
-        let y = (corgi ? 83 : 80) - Int(height) - bounce
-        let caught = t >= 1.37
-        // The finish flag stays put as the buddy jumps past it.
-        p.block(111, 79, 2, 40, 0x362453)
-        p.block(111, 78, 1, 40, 0xFFEDD2)
-        for row in 0..<4 {
-            for col in 0..<6 {
-                p.block(113 + col * 3, 79 + row * 3 + (col / 3), 3, 3,
-                        (row + col) % 2 == 0 ? 0xFFFADE : 0x3D305E)
-            }
-        }
-        p.sparkle(111, 77, 2, 0xFFEC8D)
-        p.block(x + 4 + Int(height / 4), 117, 41 - Int(height / 2), 3, 0x231C45, opacity: 0.5)
-        if running && height < 5 {
-            for i in 0..<3 {
-                p.block(x - i * 5 - frame, 114 - i * 2, 4 - i, 1, 0xFFDD8C, opacity: 0.9)
-            }
-        }
-        var runner = p
-        runner.context.translateBy(x: CGFloat(x), y: CGFloat(y))
-        runner.context.scaleBy(x: 1.5, y: 1.5)
-        runner.buddy(buddy, x: 0, y: 0, step: frame, sleeping: false, blink: !running && frame == 2)
-        if !caught {
-            p.coin(x: 104, y: 69)
-            p.sparkle(102, 67, 1 + frame % 2)
-        } else {
-            p.coin(x: x + (corgi ? 31 : 36), y: y + (corgi ? 18 : 17))
-            if t < 1.85 { p.sparkle(x + 45, y + 15, 3) }
-            if !running {
-                p.heart(x: x + (corgi ? 38 : 39), y: (corgi ? 69 : 66) - frame)
-                p.sparkle(x + 50, 77, 2)
             }
         }
     }

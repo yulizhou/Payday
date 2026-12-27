@@ -48,12 +48,153 @@ final class BuddyTests: XCTestCase {
 
     @MainActor
     func testClockOutCardRendering() throws {
-        for buddy in [Buddy.corgi, .kimi] {
-            for still in [false, true] {
-                let card = ClockOutCard(time: 2.24, bursts: [], exitTime: nil, still: still, buddy: buddy)
-                let image = try XCTUnwrap(ImageRenderer(content: card).cgImage)
-                XCTAssertEqual(image.width, 432)
-                XCTAssertEqual(image.height, 322)
+        for buddy in Buddy.allCases {
+            for time in [0.65, 1.37, 2.24] {
+                _ = try cardImage(buddy, time: time)
+            }
+            let still = try cardImage(buddy, time: 0, still: true)
+            let late = try cardImage(buddy, time: 6.25, leave: 0.25, still: true)
+            XCTAssertEqual(try XCTUnwrap(still.dataProvider?.data) as Data,
+                           try XCTUnwrap(late.dataProvider?.data) as Data, buddy.title)
+            for entry in [0.4, 1.0, 2.5, 6.0] {
+                for leave in [0.0, 0.25, 0.65, 0.9] {
+                    _ = try cardImage(buddy, time: entry + leave, leave: leave)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func cardImage(_ buddy: Buddy, time: Double, leave: Double? = nil, still: Bool = false) throws -> CGImage {
+        let card = ClockOutCard(time: time, bursts: [], exitTime: leave, still: still, buddy: buddy)
+        let image = try XCTUnwrap(ImageRenderer(content: card).cgImage)
+        XCTAssertEqual(image.width, 432)
+        XCTAssertEqual(image.height, 322)
+        return image
+    }
+
+    @MainActor
+    func testCelebrationBeat() throws {
+        let negative = CelebrationBeat(time: -1, leave: -2)
+        XCTAssertEqual(negative.time, 0)
+        XCTAssertEqual(negative.leave, 0)
+        XCTAssertEqual(negative.entry, 0)
+        XCTAssertEqual(negative.step, 0)
+        _ = try cardImage(.kimi, time: 0, leave: -1)
+        XCTAssertEqual(CelebrationBeat(time: 0.1, leave: 0.6).entry, 0)
+        XCTAssertFalse(CelebrationBeat(time: 1.6, leave: 0.24).caught)
+        XCTAssertTrue(CelebrationBeat(time: 1.37, leave: nil).caught)
+        let still = CelebrationBeat(time: 6, leave: 0.5, still: true)
+        XCTAssertNil(still.leave)
+        XCTAssertEqual(still.entry, 2.24)
+        for buddy in Buddy.allCases {
+            XCTAssertEqual(119 - buddy.spriteHeight * 3 / 2, buddy == .corgi ? 83 : 80)
+        }
+        for start in [-39, 36, 137] {
+            XCTAssertEqual(CelebrationBeat(time: 1, leave: 0).position(from: start), start)
+            XCTAssertEqual(CelebrationBeat(time: 1, leave: 0.9).position(from: start), 227)
+        }
+    }
+
+    func testCelebrationGlyphs() {
+        let glyphs = PixelArt.fireworkGlyphs
+        XCTAssertEqual(Set(glyphs.keys), Set(Buddy.allCases).subtracting([.corgi, .gemini]))
+        for (buddy, rows) in glyphs {
+            XCTAssertEqual(rows.count, 11, buddy.title)
+            XCTAssertTrue(rows.allSatisfy { $0.count == 11 && Set($0).isSubset(of: Set(".xoy")) }, buddy.title)
+            XCTAssertTrue(rows.contains { $0.contains("x") }, buddy.title)
+        }
+    }
+
+    @MainActor
+    func testHomeSymbols() {
+        for buddy in Buddy.allCases {
+            XCTAssertNotNil(NSImage(systemSymbolName: buddy.homeSymbol, accessibilityDescription: nil), buddy.title)
+        }
+    }
+
+    @MainActor
+    func testStillSkyWithExtraBurst() throws {
+        let shot = FireworkSky.Burst(point: CGPoint(x: 86, y: 64), start: 4, color: 0xFFCE26, paw: true)
+        for buddy in Buddy.allCases {
+            func pixels(_ time: Double, _ bursts: [FireworkSky.Burst]) throws -> Data {
+                let sky = FireworkSky(time: time, bursts: bursts, exitTime: nil, still: true, buddy: buddy)
+                let image = try XCTUnwrap(ImageRenderer(content: sky).cgImage)
+                return try XCTUnwrap(image.dataProvider?.data) as Data
+            }
+            let early = try pixels(0, [shot])
+            XCTAssertEqual(early, try pixels(8, [shot]), buddy.title)
+            XCTAssertNotEqual(early, try pixels(0, []), buddy.title)
+        }
+    }
+
+    // Render a logical stage rectangle with transparent background and no fireworks.
+    @MainActor
+    private func stagePixels(_ buddy: Buddy, _ beat: CelebrationBeat, in rect: CGRect) throws -> Data {
+        let canvas = Canvas { context, _ in
+            context.scaleBy(x: 2, y: 2)
+            context.translateBy(x: -rect.minX, y: -rect.minY)
+            PixelArt(context: context).celebrate(buddy, beat)
+        }.frame(width: rect.width * 2, height: rect.height * 2)
+        let image = try XCTUnwrap(ImageRenderer(content: canvas).cgImage)
+        return try XCTUnwrap(image.dataProvider?.data) as Data
+    }
+
+    @MainActor
+    func testCelebrationHandoffs() throws {
+        for (buddy, boundary) in [(Buddy.deepSeek, 0.12), (.deepSeek, 0.32), (.claude, 0.10),
+                                  (.claude, 0.28), (.grok, 0.26), (.glm, 0.24)] {
+            for leave in [boundary - 0.01, boundary, boundary + 0.01] {
+                _ = try cardImage(buddy, time: 2.24 + leave, leave: leave)
+            }
+        }
+        let ground = CGRect(x: 88, y: 92, width: 48, height: 28)
+        let idle = CelebrationBeat(time: 2.24, leave: nil)
+        for (buddy, boundary) in [(Buddy.deepSeek, 0.32), (.claude, 0.28), (.glm, 0.24)] {
+            let carried = CelebrationBeat(time: 2.24 + boundary, leave: boundary)
+            XCTAssertTrue(try stagePixels(buddy, idle, in: ground).contains { $0 != 0 }, buddy.title)
+            XCTAssertTrue(try stagePixels(buddy, carried, in: ground).allSatisfy { $0 == 0 }, buddy.title)
+        }
+
+        let early = CelebrationBeat(time: 0.3, leave: 0.1)
+        let peel = CGRect(x: 95, y: 106, width: 34, height: 14)
+        let original = try stagePixels(.gemini, idle, in: peel)
+        XCTAssertTrue(original.contains { $0 != 0 })
+        XCTAssertEqual(try stagePixels(.gemini, early, in: peel), original)
+        XCTAssertEqual(try stagePixels(.gemini, CelebrationBeat(time: 2.49, leave: 0.25), in: peel), original)
+        let behind = CGRect(x: 0, y: 90, width: 10, height: 16)
+        XCTAssertTrue(try stagePixels(.gemini, early, in: behind).allSatisfy { $0 == 0 })
+        let rock = CGRect(x: 96, y: 103, width: 28, height: 14)
+        let leaving = CelebrationBeat(time: 1.3, leave: 0.9)
+        XCTAssertEqual(try stagePixels(.grok, leaving, in: rock),
+                       try stagePixels(.grok, CelebrationBeat(time: 0.4, leave: nil), in: rock))
+    }
+
+    @MainActor
+    func testPianoBlackKeySpansBothWhiteKeys() throws {
+        let beat = CelebrationBeat(time: 2.24, leave: nil)
+        func column(_ x: Int) throws -> Data {
+            try stagePixels(.kimi, beat, in: CGRect(x: x, y: 117, width: 1, height: 3))
+        }
+        let center = try column(27)
+        XCTAssertEqual(try column(26), center)
+        XCTAssertEqual(try column(28), center)
+        XCTAssertNotEqual(try column(29), center)
+    }
+
+    @MainActor
+    func testCelebrationsKeepTitleClear() throws {
+        let title = CGRect(x: 70, y: 15, width: 77, height: 36)
+        var beats = [CelebrationBeat(time: 6, leave: 0.75, still: true)]
+        for entry in [0.0, 0.4, 0.95, 1.04, 1.1, 1.37, 1.72, 2.24, 4.1] {
+            for leave: Double? in [nil, 0.25, 0.52, 0.75, 0.90] {
+                beats.append(CelebrationBeat(time: entry + (leave ?? 0), leave: leave))
+            }
+        }
+        for buddy in Buddy.allCases {
+            for beat in beats {
+                let pixels = try stagePixels(buddy, beat, in: title)
+                XCTAssertTrue(pixels.allSatisfy { $0 == 0 }, "\(buddy) at \(beat)")
             }
         }
     }

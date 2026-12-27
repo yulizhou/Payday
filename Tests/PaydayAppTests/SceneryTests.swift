@@ -221,6 +221,21 @@ final class SceneryTests: XCTestCase {
             ClockOutCard(time: 2.24, bursts: [], exitTime: nil, still: false, buddy: buddy)
         }, scale: 1, width: 1320)
 
+        try export("buddies-celebration-still", grid { buddy in
+            ClockOutCard(time: 0, bursts: [], exitTime: nil, still: true, buddy: buddy)
+        }, width: 1320)
+        let moments: [(Double, Double?)] = [(0.65, nil), (1.37, nil), (2.24, nil), (2.49, 0.25), (2.89, 0.65)]
+        try export("buddies-celebration-timeline", VStack(spacing: 6) {
+            ForEach(Buddy.allCases, id: \.self) { buddy in
+                HStack(spacing: 6) {
+                    ForEach(moments.indices, id: \.self) { index in
+                        let (time, leave) = moments[index]
+                        ClockOutCard(time: time, bursts: [], exitTime: leave, still: false, buddy: buddy)
+                    }
+                }
+            }
+        }.environment(\.colorScheme, .dark), width: 2184)
+
         let scenes = [snapshot(10, 15), snapshot(7, 17), snapshot(1, 10), snapshot(7, 21), snapshot(4, 6)]
         try export("buddies-seasons", VStack(spacing: 6) {
             ForEach(Buddy.allCases, id: \.self) { buddy in

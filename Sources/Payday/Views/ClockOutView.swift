@@ -86,7 +86,7 @@ struct ClockOutCard: View {
             ZStack(alignment: .top) {
                 FireworkSky(time: time, bursts: bursts, exitTime: exitTime, still: still, buddy: buddy)
                 VStack(spacing: 6) {
-                    Text(exitTime == nil ? "下班啦！" : "回家咯！")
+                    Text(still || exitTime == nil ? "下班啦！" : "回家咯！")
                         .font(.system(size: 34, weight: .heavy, design: .rounded))
                         .foregroundStyle(Color(hex: 0xFFF6CA))
                         .shadow(color: Color(hex: 0x5D285C), radius: 0, y: 3)
@@ -120,7 +120,7 @@ struct ClockOutCard: View {
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                 }.buttonStyle(.plain)
                 Button(action: home) {
-                    Label("带\(buddy.nickname)回家", systemImage: buddy == .corgi ? "pawprint.fill" : "sparkles")
+                    Label("带\(buddy.nickname)回家", systemImage: buddy.homeSymbol)
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(Color(hex: 0x452345))
                         .padding(.horizontal, 15).frame(height: 34)
@@ -132,5 +132,21 @@ struct ClockOutCard: View {
         .frame(width: 432)
         .background(Color(hex: 0x272044))
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
+extension Buddy {
+    var homeSymbol: String {
+        switch self {
+        case .corgi: "pawprint.fill"
+        case .deepSeek: "fish.fill"
+        case .claude: "book.closed.fill"
+        case .chatGPT: "cloud.fill"
+        case .gemini: "cat.fill"
+        case .miniMax: "movieclapper.fill"
+        case .kimi: "pianokeys"
+        case .grok: "crown.fill"
+        case .glm: "graduationcap.fill"
+        }
     }
 }
