@@ -31,14 +31,28 @@ final class PaydayAppTests: XCTestCase {
         XCTAssertEqual(titles, ["0.000", "0.007", "0.014", "0.021", "0.028"])
     }
 
-    func testActualMonthlyDisplay() {
-        var plan = PayPlan()
-        plan.monthly = 30_000
-        plan.actualMonthly = 23_000
+    @MainActor
+    func testLegacyTakeHomeKeepsDisplayedEarningsUntilSalaryIsEdited() throws {
+        let suite = "Payday.tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let legacy = """
+        {"monthly":30000,"actualMonthly":23000,"weekdays":[2,3,4,5,6],"start":540,"end":1080,
+         "lunchEnabled":true,"lunchStart":720,"lunchEnd":780,"exceptions":{}}
+        """
+        defaults.set(Data(legacy.utf8), forKey: "payPlan")
         let now = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 10))!
-        let snapshot = PaySnapshot(plan: plan, now: now)
+        let store = PaydayStore(defaults: defaults, now: now)
+        let snapshot = try XCTUnwrap(store.snapshot)
+        XCTAssertEqual(snapshot.plan.monthly, 23_000)
         XCTAssertEqual(Display.menuTitle(snapshot, hidden: false), "¥125.00")
         XCTAssertEqual(Display.earnings(snapshot), "125.00")
+        var edited = snapshot.plan
+        edited.monthly = 46_000
+        store.save(edited)
+        let reopened = try XCTUnwrap(PaydayStore(defaults: defaults, now: now).snapshot)
+        XCTAssertEqual(reopened.plan, edited)
+        XCTAssertEqual(Display.earnings(reopened), "250.00")
     }
 
     func testOnlyShowMoneyWhileWorking() {
@@ -73,8 +87,7 @@ final class PaydayAppTests: XCTestCase {
         let december = calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23))!
         let store = PaydayStore(defaults: defaults, now: december)
         var plan = PayPlan()
-        plan.monthly = 30_000
-        plan.actualMonthly = 21_000
+        plan.monthly = 21_000
         store.save(plan)
         store.update(now: december)
         XCTAssertEqual(store.snapshot?.divisor, 23)
@@ -100,8 +113,7 @@ final class PaydayAppTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let now = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2027, month: 1, day: 4))!
         var plan = PayPlan()
-        plan.monthly = 30_000
-        plan.actualMonthly = 21_000
+        plan.monthly = 21_000
         plan.exceptions[20270131] = false
         for week in [PayPlan.doubleWeekend, PayPlan.singleWeekend, [2, 3, 4, 5]] {
             plan.weekdays = week
@@ -162,15 +174,13 @@ final class PaydayAppTests: XCTestCase {
         let store = PaydayStore(defaults: defaults)
         XCTAssertNil(store.snapshot)
         var plan = PayPlan()
-        plan.monthly = 21750
-        plan.actualMonthly = 18_500
+        plan.monthly = 18_500
         store.save(plan)
         XCTAssertEqual(PaydayStore(defaults: defaults).snapshot?.plan, plan)
         store.togglePrivacy()
         store.toggleToday()
         let restored = PaydayStore(defaults: defaults)
-        XCTAssertEqual(restored.snapshot?.plan.monthly, 21750)
-        XCTAssertEqual(restored.snapshot?.plan.actualMonthly, 18_500)
+        XCTAssertEqual(restored.snapshot?.plan.monthly, 18_500)
         XCTAssertTrue(restored.hidden)
         XCTAssertEqual(restored.snapshot?.plan.exceptions.count, 1)
         restored.toggleToday()
@@ -178,7 +188,7 @@ final class PaydayAppTests: XCTestCase {
     }
 
     @MainActor
-    func testSettingsActualMonthly() throws {
+    func testSettingsSingleMonthlyAmount() throws {
         guard let output = ProcessInfo.processInfo.environment["PAYDAY_PREVIEWS"] else {
             throw XCTSkip("Requires a desktop session.")
         }
@@ -238,10 +248,10 @@ final class PaydayAppTests: XCTestCase {
         }
 
         func open(_ plan: PayPlan?, pressReturn: Bool = false,
-                  _ interact: (NSWindow, NSTextField, NSTextField, AnyObject) throws -> Void) throws -> PayPlan {
+                  _ interact: (NSWindow, NSTextField, AnyObject) throws -> Void) throws -> PayPlan {
             var saved: PayPlan?
             let settings = SettingsView(plan: plan, holidays: store.holidays, showFloating: false,
-                                        celebrate: true, preview: { _ in }, save: { plan, _, _, _ in
+                                        celebrate: true, buddy: .deepSeek, preview: { _ in }, save: { plan, _, _, _ in
                 saved = plan
                 store.save(plan)
             }, cancel: {})
@@ -261,13 +271,12 @@ final class PaydayAppTests: XCTestCase {
             while view.accessibilityChildren()?.isEmpty != false && Date() < deadline { settle() }
             settle()
             let children = try XCTUnwrap(view.accessibilityChildren())
-            func field(_ label: String) throws -> NSTextField {
-                let cell = children.compactMap { $0 as? NSTextFieldCell }.first { $0.accessibilityLabel() == label }
-                return try XCTUnwrap(cell?.controlView as? NSTextField)
-            }
+            let fields = children.compactMap { $0 as? NSTextFieldCell }
+            XCTAssertFalse(fields.contains { $0.accessibilityLabel() == "实际每月到手，元" })
+            let salary = try XCTUnwrap(fields.first { $0.accessibilityLabel() == "月薪，元" }?.controlView as? NSTextField)
             let label = plan == nil ? "开始计薪" : "保存"
             let button = try XCTUnwrap(children.last { ($0 as AnyObject).accessibilityLabel?() == label }) as AnyObject
-            try interact(window, field("月薪，元"), field("实际每月到手，元"), button)
+            try interact(window, salary, button)
             XCTAssertNil(saved)
             XCTAssertTrue(button.isAccessibilityEnabled())
             if pressReturn {
@@ -284,61 +293,37 @@ final class PaydayAppTests: XCTestCase {
             return result
         }
 
-        let initial = try open(nil) { _, salary, actual, _ in
+        let initial = try open(nil) { _, salary, button in
+            XCTAssertFalse(button.isAccessibilityEnabled())
             try edit(salary, "30000")
-            XCTAssertEqual(actual.stringValue, "30000")
         }
         XCTAssertEqual(initial.monthly, 30_000)
-        XCTAssertNil(initial.actualMonthly)
         XCTAssertNil(initial.fixedDays)
 
-        let manual = try open(initial) { _, salary, actual, _ in
-            try edit(actual, "21750")
-            try edit(salary, "32000")
-            XCTAssertEqual(actual.stringValue, "21750")
-        }
-        XCTAssertEqual(manual.monthly, 32_000)
-        XCTAssertEqual(manual.actualMonthly, 21_750)
-        let snapshot = try XCTUnwrap(store.snapshot)
-        let daily = Decimal(21_750) / Decimal(snapshot.scheduledDays)
-        XCTAssertEqual(snapshot.daily, daily)
-        XCTAssertEqual(snapshot.hourly, daily * 3600 / Decimal(manual.workSeconds))
-
-        let cleared = try open(manual, pressReturn: true) { window, salary, actual, button in
-            XCTAssertEqual(salary.stringValue, "32000")
-            XCTAssertEqual(actual.stringValue, "21750")
+        let edited = try open(initial, pressReturn: true) { window, salary, button in
+            XCTAssertEqual(salary.stringValue, "30000")
             try capture(window, "settings", button: button)
             try checkCalendar(window)
-            try edit(salary, "33000")
-            XCTAssertEqual(actual.stringValue, "21750")
-            try edit(actual, "")
+            try edit(salary, "21750.25")
         }
-        XCTAssertEqual(cleared.monthly, 33_000)
-        XCTAssertNil(cleared.actualMonthly)
+        XCTAssertEqual(edited.monthly, 21_750.25)
+        let snapshot = try XCTUnwrap(store.snapshot)
+        let daily = Decimal(21_750.25) / Decimal(snapshot.scheduledDays)
+        XCTAssertEqual(snapshot.daily, daily)
+        XCTAssertEqual(snapshot.hourly, daily * 3600 / Decimal(edited.workSeconds))
 
-        let followed = try open(manual) { _, salary, actual, _ in
-            try edit(actual, "")
-            salary.selectText(nil)
-            settle()
-            XCTAssertNil(actual.currentEditor())
-            XCTAssertEqual(actual.stringValue, "32000")
-            try edit(salary, "31000")
-            XCTAssertEqual(actual.stringValue, "31000")
-        }
-        XCTAssertEqual(followed.monthly, 31_000)
-        XCTAssertNil(followed.actualMonthly)
-
-        var custom = manual
+        var custom = edited
         custom.weekdays = [2, 3, 4, 5, 7]
-        let higher = try open(custom) { window, _, actual, button in
+        let higher = try open(custom) { window, salary, button in
+            XCTAssertEqual(salary.stringValue, "21750.25")
             try capture(window, "settings-custom", button: button)
-            for invalid in ["abc", "0"] {
-                try edit(actual, invalid)
+            for invalid in ["", "abc", "0", "1.001"] {
+                try edit(salary, invalid)
                 XCTAssertFalse(button.isAccessibilityEnabled())
             }
-            try edit(actual, "35000")
+            try edit(salary, "35000")
         }
-        XCTAssertEqual(higher.actualMonthly, 35_000)
+        XCTAssertEqual(higher.monthly, 35_000)
     }
 
     @MainActor

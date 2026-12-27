@@ -6,7 +6,6 @@ public struct PayPlan: Codable, Equatable, Sendable {
     public static let singleWeekend: Set<Int> = [2, 3, 4, 5, 6, 7]
 
     public var monthly: Decimal = 0
-    public var actualMonthly: Decimal?
     /// An explicit override. By default the local month's scheduled workdays determine the rates.
     public var fixedDays: Decimal?
     public var weekdays = doubleWeekend {
@@ -25,7 +24,23 @@ public struct PayPlan: Codable, Equatable, Sendable {
 
     public init() {}
 
-    public var effectiveMonthly: Decimal { actualMonthly ?? monthly }
+    public init(from decoder: Decoder) throws {
+        // Older plans used the take-home amount for all rates when it was set.
+        // Only the single monthly amount is encoded on the next save.
+        enum LegacyKeys: String, CodingKey { case actualMonthly }
+        let legacy = try decoder.container(keyedBy: LegacyKeys.self)
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        monthly = try legacy.decodeIfPresent(Decimal.self, forKey: .actualMonthly)
+            ?? values.decode(Decimal.self, forKey: .monthly)
+        weekdays = try values.decode(Set<Int>.self, forKey: .weekdays)
+        fixedDays = try values.decodeIfPresent(Decimal.self, forKey: .fixedDays)
+        start = try values.decode(Int.self, forKey: .start)
+        end = try values.decode(Int.self, forKey: .end)
+        lunchEnabled = try values.decode(Bool.self, forKey: .lunchEnabled)
+        lunchStart = try values.decode(Int.self, forKey: .lunchStart)
+        lunchEnd = try values.decode(Int.self, forKey: .lunchEnd)
+        exceptions = try values.decode([Int: Bool].self, forKey: .exceptions)
+    }
 
     public var suggestedDays: Decimal {
         Decimal(weekdays.count) * 21.75 / 5
@@ -37,9 +52,6 @@ public struct PayPlan: Codable, Equatable, Sendable {
 
     public var validationError: String? {
         if !(monthly > 0 && monthly <= 99_999_999.99) { return "月薪应大于 0，且小于 1 亿元。" }
-        if let actual = actualMonthly, !(actual > 0 && actual <= 99_999_999.99) {
-            return "实际每月到手应大于 0，且小于 1 亿元。"
-        }
         if weekdays.isEmpty || !weekdays.isSubset(of: 1...7) { return "请至少选择一个工作日。" }
         if let days = fixedDays, !(days >= 1 && days <= 31) { return "折算天数应在 1 到 31 之间。" }
         if start < 0 || end >= 24 * 60 || start >= end { return "下班时间需要晚于上班时间，且在同一天。" }

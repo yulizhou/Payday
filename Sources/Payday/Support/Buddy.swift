@@ -4,17 +4,17 @@ import PaydayCore
 enum Buddy: String, CaseIterable {
     case corgi, deepSeek, claude, chatGPT, gemini, miniMax, kimi, grok, glm
 
-    var title: String {
+    var shortTitle: String {
         switch self {
         case .corgi: "柯基"
-        case .deepSeek: "DeepSeek 娘"
-        case .claude: "Claude 娘"
-        case .chatGPT: "ChatGPT 娘"
-        case .gemini: "Gemini 娘"
-        case .miniMax: "MiniMax 娘"
-        case .kimi: "Kimi 娘"
-        case .grok: "Grok 娘"
-        case .glm: "GLM 娘"
+        case .deepSeek: "DeepSeek"
+        case .claude: "Claude"
+        case .chatGPT: "ChatGPT"
+        case .gemini: "Gemini"
+        case .miniMax: "MiniMax"
+        case .kimi: "Kimi"
+        case .grok: "Grok"
+        case .glm: "GLM"
         }
     }
 
@@ -32,6 +32,8 @@ enum Buddy: String, CaseIterable {
         }
     }
 
+    var settingsTitle: String { self == .corgi ? shortTitle : "\(shortTitle) · \(nickname)" }
+    var title: String { self == .corgi ? shortTitle : "\(shortTitle) 娘" }
     var menuTitle: String { self == .corgi ? title : "\(title) · \(nickname)" }
     var spriteHeight: Int { self == .corgi ? 24 : 26 }
 

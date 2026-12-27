@@ -28,10 +28,9 @@ final class PaydayTests: XCTestCase {
         XCTAssertEqual(at("09:00:02").elapsed, 2)
     }
 
-    func testActualMonthlyRatesAndEarnings() {
+    func testMonthlyRatesAndEarnings() {
         var plan = standard
-        plan.monthly = 30_000
-        plan.actualMonthly = 21_750
+        plan.monthly = 21_750
         plan.fixedDays = 21.75
         let snapshot = at("10:00:00", plan: plan)
         XCTAssertEqual(snapshot.daily, 1000)
@@ -44,44 +43,52 @@ final class PaydayTests: XCTestCase {
         XCTAssertEqual(at("10:00:00", plan: plan).daily, Decimal(21_750) / 23)
     }
 
-    func testActualMonthlyFollowsSalaryByDefault() {
-        var plan = standard
-        XCTAssertNil(plan.actualMonthly)
-        XCTAssertEqual(at("10:00:00", plan: plan).daily, 1000)
-        plan.monthly = 46_000
-        XCTAssertEqual(plan.effectiveMonthly, plan.monthly)
-        XCTAssertEqual(at("10:00:00", plan: plan).daily, 2000)
-    }
-
-    func testActualMonthlyValidation() {
+    func testMonthlyValidation() {
         var plan = standard
         for amount in [Decimal(0), -1, 100_000_000] {
-            plan.actualMonthly = amount
-            XCTAssertEqual(plan.validationError, "实际每月到手应大于 0，且小于 1 亿元。")
+            plan.monthly = amount
+            XCTAssertEqual(plan.validationError, "月薪应大于 0，且小于 1 亿元。")
         }
         for amount: Decimal in [0.01, 99_999_999.99, 30_000] {
-            plan.actualMonthly = amount
+            plan.monthly = amount
             XCTAssertNil(plan.validationError)
         }
     }
 
-    func testActualMonthlyCoding() throws {
+    func testLegacyPlanWithOnlyMonthly() throws {
         let legacy = """
         {"monthly":21750,"fixedDays":21.75,"weekdays":[2,3,4,5,6],"start":540,"end":1080,
          "lunchEnabled":true,"lunchStart":720,"lunchEnd":780,"exceptions":{"20261225":false}}
         """
-        var plan = try JSONDecoder().decode(PayPlan.self, from: Data(legacy.utf8))
-        XCTAssertNil(plan.actualMonthly)
-        XCTAssertEqual(plan.effectiveMonthly, plan.monthly)
+        let plan = try JSONDecoder().decode(PayPlan.self, from: Data(legacy.utf8))
         var expected = standard
         expected.monthly = 21_750
         expected.fixedDays = 21.75
         expected.exceptions[20261225] = false
         XCTAssertEqual(plan, expected)
+    }
 
-        plan.actualMonthly = 18_500.25
+    func testLegacyTakeHomeBecomesTheOnlyMonthlyAmount() throws {
+        let legacy = """
+        {"monthly":30000,"actualMonthly":18500.25,"weekdays":[2,3,4,5,6,7],"fixedDays":25,
+         "start":570,"end":1140,"lunchEnabled":false,"lunchStart":735,"lunchEnd":825,
+         "exceptions":{"20261226":false}}
+        """
+        var plan = try JSONDecoder().decode(PayPlan.self, from: Data(legacy.utf8))
+        XCTAssertEqual(plan.monthly, 18_500.25)
+        XCTAssertEqual(plan.weekdays, PayPlan.singleWeekend)
+        XCTAssertEqual(plan.fixedDays, 25)
+        XCTAssertEqual(plan.exceptions, [20261226: false])
+        XCTAssertEqual(plan.workSeconds, 570 * 60)
+        XCTAssertEqual(at("19:00:00", plan: plan).earned, 740.01)
+
+        plan.monthly = 25_000
         let data = try JSONEncoder().encode(plan)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(fields["actualMonthly"])
+        XCTAssertEqual(fields["monthly"] as? Int, 25_000)
         XCTAssertEqual(try JSONDecoder().decode(PayPlan.self, from: data), plan)
+        XCTAssertEqual(at("19:00:00", plan: plan).earned, 1000)
     }
 
     func testLunchFreezesPayAndChangesCountdown() {
