@@ -11,7 +11,9 @@ public struct PaySnapshot: Sendable {
     public let hour: Int
     public let weekday: Int
     public let dayKey: Int
-    public let scheduledDays: Int
+    public let hasHolidayData: Bool
+    public let dayCounts: WorkMonth.DayCounts
+    public var scheduledDays: Int { dayCounts.workdays }
     public let phase: Phase
     public let elapsed: Int
     public let countdown: Int
@@ -39,7 +41,8 @@ public struct PaySnapshot: Sendable {
         hour = c.hour!
         weekday = schedule.weekday(day)
         dayKey = schedule.key(day)
-        scheduledDays = schedule.workdayCount(for: plan)
+        hasHolidayData = holidays.includes(schedule.year)
+        dayCounts = schedule.dayCounts(for: plan)
         let clock = hour * 3600 + c.minute! * 60 + c.second!
         let start = plan.start * 60, end = plan.end * 60
         if !schedule.isWorkday(day, for: plan) {

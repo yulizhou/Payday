@@ -27,7 +27,30 @@ public struct WorkMonth: Sendable {
         plan.isWorkday(key: key(day), weekday: weekday(day), holidays: holidays)
     }
 
+    public struct DayCounts: Sendable {
+        public let total: Int
+        public fileprivate(set) var regular = 0
+        public fileprivate(set) var removed = 0
+        public fileprivate(set) var added = 0
+        public var workdays: Int { regular - removed + added }
+    }
+
+    public func dayCounts(for plan: PayPlan) -> DayCounts {
+        var counts = DayCounts(total: days.count)
+        for day in days {
+            // Count only changes to the weekly schedule. A holiday on a day off costs no extra day.
+            let working = isWorkday(day, for: plan)
+            if plan.weekdays.contains(weekday(day)) {
+                counts.regular += 1
+                if !working { counts.removed += 1 }
+            } else if working {
+                counts.added += 1
+            }
+        }
+        return counts
+    }
+
     public func workdayCount(for plan: PayPlan) -> Int {
-        days.reduce(0) { $0 + (isWorkday($1, for: plan) ? 1 : 0) }
+        dayCounts(for: plan).workdays
     }
 }

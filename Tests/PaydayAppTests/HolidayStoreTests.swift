@@ -161,7 +161,6 @@ final class HolidayStoreTests: XCTestCase {
         let store = PaydayStore(defaults: defaults, holidayClient: client, now: now)
         var plan = PayPlan()
         plan.monthly = 21750
-        plan.fixedDays = nil
         store.save(plan)
         await store.holidays.checkIfDue(now: now)
         store.update(now: now)

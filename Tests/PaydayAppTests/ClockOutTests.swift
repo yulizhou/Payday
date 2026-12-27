@@ -19,7 +19,7 @@ final class ClockOutTests: XCTestCase {
         var count = 0
         store.onClockOut = { count += 1 }
         var plan = PayPlan()
-        plan.monthly = 21750
+        plan.monthly = 23_000
         store.save(plan)
         store.update(now: at(24, 17, 59, 59))
         XCTAssertEqual(count, 0)

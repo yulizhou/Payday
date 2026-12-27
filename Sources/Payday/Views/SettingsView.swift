@@ -5,6 +5,7 @@ struct SettingsView: View {
     private enum Week { case five, six, custom }
     @State private var week: Week
     @State private var showCalendar = false
+    @State private var now = Date.now
     @State private var celebrate: Bool
     @State private var buddy: Buddy
     let preview: (Buddy) -> Void
@@ -79,6 +80,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        let month = WorkMonth(containing: now, holidays: holidays.calendar)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 11) {
                 BuddyIcon().frame(width: 50, height: 50)
@@ -130,21 +132,23 @@ struct SettingsView: View {
                     Text("日薪折算").fontWeight(.medium)
                     Spacer()
                     Picker("日薪折算", selection: $automatic) {
+                        Text("按当月排班").tag(true)
                         Text("固定天数").tag(false)
-                        Text("本月工作日").tag(true)
                     }.pickerStyle(.segmented).labelsHidden().frame(width: 196)
                 }
                 HStack {
-                    Text(automatic ? "按本月排班、假期和调休计算" : "每周工作 \(draft.weekdays.count) 天，默认按 \(draft.suggestedDays.description) 天折算")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(Display.payDays(month: month.month, count: month.workdayCount(for: draft)))
+                        .fontWeight(.medium)
                     Spacer()
                     if automatic {
-                        Text("本月 \(scheduledDays) 天")
+                        Text(month.holidays.includes(month.year) ? "已计入节假日和调休" : "暂无节假日数据，按排班计算")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
                     } else {
+                        Text("每月按").foregroundStyle(.secondary)
                         TextField(draft.suggestedDays.description, text: Binding(get: { days }, set: { days = $0 }))
                             .multilineTextAlignment(.trailing)
                             .frame(width: 68).accessibilityLabel("折算天数")
-                        Text("天")
+                        Text("天折算").foregroundStyle(.secondary)
                     }
                 }.frame(height: 23)
             }
@@ -191,7 +195,7 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
                 } else {
-                    RateStrip(snapshot: PaySnapshot(plan: result, now: .now, holidays: holidays.calendar))
+                    RateStrip(snapshot: PaySnapshot(plan: result, now: now, holidays: holidays.calendar))
                 }
             }.frame(height: 58)
             BuddyPicker(selection: $buddy)
@@ -217,13 +221,12 @@ struct SettingsView: View {
         .frame(width: 424)
         .background(.regularMaterial)
         .onAppear { focusSalary = firstRun }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in now = .now }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in now = .now }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in now = .now }
         .sheet(isPresented: $showCalendar) {
             ScheduleCalendar(plan: draft, holidays: holidays) { draft.exceptions = $0 }
         }
-    }
-
-    private var scheduledDays: Int {
-        WorkMonth(containing: .now, holidays: holidays.calendar).workdayCount(for: draft)
     }
 
     private var weekdaySelector: some View {

@@ -16,7 +16,7 @@ struct Dashboard: View {
                 DayProgress(snapshot: snapshot, buddy: store.buddy)
                     .padding(.horizontal, 21)
                     .padding(.vertical, 17)
-                RateStrip(snapshot: snapshot, hidden: store.hidden)
+                RateStrip(snapshot: snapshot, hidden: store.hidden, showsMonth: true)
                     .padding(.horizontal, 16)
                 HStack(spacing: 9) {
                     Canvas { ctx, _ in

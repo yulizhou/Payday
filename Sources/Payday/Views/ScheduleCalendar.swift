@@ -18,13 +18,14 @@ struct ScheduleCalendar: View {
 
     var body: some View {
         let month = WorkMonth(containing: date, holidays: holidays.calendar)
+        let counts = month.dayCounts(for: plan)
         let selected = calendar.component(.day, from: date)
         let key = month.key(selected)
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("休假与补班").font(.title2.bold())
                 Spacer()
-                Text("本月工作 \(month.workdayCount(for: plan)) 天").foregroundStyle(.secondary)
+                Text(Display.payDays(month: month.month, count: counts.workdays)).font(.headline)
             }
             HStack(spacing: 10) {
                 Text("\(String(month.year)) 年 \(month.month) 月").font(.headline)
@@ -33,19 +34,29 @@ struct ScheduleCalendar: View {
                 Button("今天") { date = .now }
                 Button { move(1) } label: { Image(systemName: "chevron.right") }.accessibilityLabel("下个月")
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 4) {
-                ForEach([2, 3, 4, 5, 6, 7, 1], id: \.self) { weekday in
-                    Text(Display.weekdayNames[weekday - 1]).font(.caption).foregroundStyle(.secondary)
+            // Measure all six weeks before the sheet chooses its height.
+            Grid(horizontalSpacing: 3, verticalSpacing: 4) {
+                GridRow {
+                    ForEach([2, 3, 4, 5, 6, 7, 1], id: \.self) { weekday in
+                        Text(Display.weekdayNames[weekday - 1]).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-                ForEach(0..<42, id: \.self) { index in
-                    let day = index - month.mondayOffset + 1
-                    if month.days.contains(day) {
-                        dayCell(month, day: day, selected: day == selected)
-                    } else {
-                        Color.clear.frame(height: 38)
+                ForEach(0..<6, id: \.self) { row in
+                    GridRow {
+                        ForEach(0..<7, id: \.self) { column in
+                            let day = row * 7 + column - month.mondayOffset + 1
+                            if month.days.contains(day) {
+                                dayCell(month, day: day, selected: day == selected)
+                            } else {
+                                Color.clear.frame(height: 38)
+                            }
+                        }
                     }
                 }
             }
+            Text(Display.scheduleBreakdown(counts))
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
             Divider()
             HStack {
                 Text("\(month.month) 月 \(selected) 日 · 周\(Display.weekdayNames[month.weekday(selected) - 1])")
@@ -74,6 +85,7 @@ struct ScheduleCalendar: View {
         }
         .padding(22)
         .frame(width: 400)
+        .background(.regularMaterial)
     }
 
     private func calendarStatus(_ month: WorkMonth) -> String {

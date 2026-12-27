@@ -35,8 +35,13 @@ final class PaydayStore {
         hidden = defaults.bool(forKey: "hideAmounts")
         showFloatingWhenHidden = defaults.bool(forKey: "showFloatingWhenHidden")
         if let data = defaults.data(forKey: "payPlan"),
-           let plan = try? JSONDecoder().decode(PayPlan.self, from: data),
+           var plan = try? JSONDecoder().decode(PayPlan.self, from: data),
            plan.validationError == nil {
+            // Legacy plans stored the suggested value even when the user never chose fixed days.
+            // Leave the original data untouched until the next save.
+            if !defaults.bool(forKey: "fixedDaysSelected"), plan.fixedDays == plan.suggestedDays {
+                plan.fixedDays = nil
+            }
             snapshot = PaySnapshot(plan: plan, now: now, holidays: holidays.calendar)
         }
     }
@@ -59,6 +64,7 @@ final class PaydayStore {
     func save(_ plan: PayPlan) {
         guard plan.validationError == nil, let data = try? JSONEncoder().encode(plan) else { return }
         defaults.set(data, forKey: "payPlan")
+        defaults.set(plan.fixedDays != nil, forKey: "fixedDaysSelected")
         snapshot = PaySnapshot(plan: plan, now: .now, holidays: holidays.calendar)
         onChange?()
     }

@@ -7,7 +7,8 @@ public struct PayPlan: Codable, Equatable, Sendable {
 
     public var monthly: Decimal = 0
     public var actualMonthly: Decimal?
-    public var fixedDays: Decimal? = 21.75
+    /// An explicit override. By default the local month's scheduled workdays determine the rates.
+    public var fixedDays: Decimal?
     public var weekdays = doubleWeekend {
         didSet {
             if fixedDays != nil, oldValue.count != weekdays.count {

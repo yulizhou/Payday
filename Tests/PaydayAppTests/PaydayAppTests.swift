@@ -23,7 +23,7 @@ final class PaydayAppTests: XCTestCase {
     func testSubcentTicksAreVisible() {
         let calendar = Calendar(identifier: .gregorian)
         var plan = PayPlan()
-        plan.monthly = 4350
+        plan.monthly = 4600
         let start = calendar.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 9))!
         let titles = (0...4).map { offset in
             Display.earnings(PaySnapshot(plan: plan, now: start.addingTimeInterval(Double(offset))))
@@ -34,7 +34,7 @@ final class PaydayAppTests: XCTestCase {
     func testActualMonthlyDisplay() {
         var plan = PayPlan()
         plan.monthly = 30_000
-        plan.actualMonthly = 21_750
+        plan.actualMonthly = 23_000
         let now = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 10))!
         let snapshot = PaySnapshot(plan: plan, now: now)
         XCTAssertEqual(Display.menuTitle(snapshot, hidden: false), "¥125.00")
@@ -43,7 +43,7 @@ final class PaydayAppTests: XCTestCase {
 
     func testOnlyShowMoneyWhileWorking() {
         var plan = PayPlan()
-        plan.monthly = 21750
+        plan.monthly = 21_000
         func title(_ day: Int, _ hour: Int, hidden: Bool = false) -> String {
             let now = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2027, month: 1, day: day, hour: hour))!
             return Display.menuTitle(PaySnapshot(plan: plan, now: now), hidden: hidden)
@@ -60,8 +60,68 @@ final class PaydayAppTests: XCTestCase {
         plan.exceptions[20270131] = false
         XCTAssertEqual(title(31, 10), "")
         plan.weekdays = PayPlan.singleWeekend
-        XCTAssertEqual(title(9, 10), "¥104.17")
+        XCTAssertEqual(title(9, 10), "¥109.38")
         XCTAssertEqual(title(10, 10), "")
+    }
+
+    @MainActor
+    func testMonthlyRatesRollOverWithoutReopeningSettings() throws {
+        let suite = "Payday.tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let calendar = Calendar(identifier: .gregorian)
+        let december = calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23))!
+        let store = PaydayStore(defaults: defaults, now: december)
+        var plan = PayPlan()
+        plan.monthly = 30_000
+        plan.actualMonthly = 21_000
+        store.save(plan)
+        store.update(now: december)
+        XCTAssertEqual(store.snapshot?.divisor, 23)
+
+        store.update(now: december.addingTimeInterval(3600))
+        let january = try XCTUnwrap(store.snapshot)
+        XCTAssertEqual(january.phase, .dayOff)
+        XCTAssertEqual(january.divisor, 21)
+        XCTAssertEqual(january.daily, 1000)
+        XCTAssertEqual(Display.payDays(month: january.month, count: january.scheduledDays), "1 月计薪日 21 天")
+        XCTAssertEqual(Display.scheduleBreakdown(january.dayCounts), "原定上班 21 天 − 休假 1 天 + 补班 1 天")
+
+        store.update(now: calendar.date(from: DateComponents(year: 2027, month: 2, day: 1, hour: 10))!)
+        XCTAssertEqual(store.snapshot?.divisor, 15)
+        XCTAssertEqual(store.snapshot?.daily, 1400)
+        XCTAssertEqual(store.snapshot?.earned, 175)
+    }
+
+    @MainActor
+    func testLegacySuggestedDaysBecomeAutomaticButExplicitOverridesSurvive() throws {
+        let suite = "Payday.tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let now = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2027, month: 1, day: 4))!
+        var plan = PayPlan()
+        plan.monthly = 30_000
+        plan.actualMonthly = 21_000
+        plan.exceptions[20270131] = false
+        for week in [PayPlan.doubleWeekend, PayPlan.singleWeekend, [2, 3, 4, 5]] {
+            plan.weekdays = week
+            plan.fixedDays = plan.suggestedDays
+            try defaults.set(JSONEncoder().encode(plan), forKey: "payPlan")
+            var expected = plan
+            expected.fixedDays = nil
+            XCTAssertEqual(PaydayStore(defaults: defaults, now: now).snapshot?.plan, expected)
+        }
+        plan.weekdays = PayPlan.doubleWeekend
+        plan.fixedDays = 22.5
+        try defaults.set(JSONEncoder().encode(plan), forKey: "payPlan")
+        let store = PaydayStore(defaults: defaults, now: now)
+        XCTAssertEqual(store.snapshot?.divisor, 22.5)
+
+        plan.fixedDays = 21.75
+        store.save(plan)
+        let saved = try XCTUnwrap(PaydayStore(defaults: defaults, now: now).snapshot)
+        XCTAssertEqual(saved.scheduledDays, 20)
+        XCTAssertEqual(saved.divisor, 21.75)
     }
 
     @MainActor
@@ -160,6 +220,23 @@ final class PaydayAppTests: XCTestCase {
             try png.write(to: directory.appendingPathComponent(name + ".png"))
         }
 
+        func checkCalendar(_ window: NSWindow) throws {
+            func button(_ title: String, in window: NSWindow) throws -> AnyObject {
+                let children = try XCTUnwrap(window.contentView?.accessibilityChildren())
+                return try XCTUnwrap(children.first { ($0 as AnyObject).accessibilityLabel?() == title }) as AnyObject
+            }
+            XCTAssertTrue(try button("休假与补班…", in: window).accessibilityPerformPress())
+            RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            XCTAssertTrue(try button("下个月", in: sheet).accessibilityPerformPress())
+            settle()
+            let done = try button("完成", in: sheet)
+            try capture(sheet, "calendar-next-month", button: done)
+            XCTAssertTrue(done.accessibilityPerformPress())
+            RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+            XCTAssertNil(window.attachedSheet)
+        }
+
         func open(_ plan: PayPlan?, pressReturn: Bool = false,
                   _ interact: (NSWindow, NSTextField, NSTextField, AnyObject) throws -> Void) throws -> PayPlan {
             var saved: PayPlan?
@@ -213,6 +290,7 @@ final class PaydayAppTests: XCTestCase {
         }
         XCTAssertEqual(initial.monthly, 30_000)
         XCTAssertNil(initial.actualMonthly)
+        XCTAssertNil(initial.fixedDays)
 
         let manual = try open(initial) { _, salary, actual, _ in
             try edit(actual, "21750")
@@ -221,13 +299,16 @@ final class PaydayAppTests: XCTestCase {
         }
         XCTAssertEqual(manual.monthly, 32_000)
         XCTAssertEqual(manual.actualMonthly, 21_750)
-        XCTAssertEqual(store.snapshot?.daily, 1000)
-        XCTAssertEqual(store.snapshot?.hourly, 125)
+        let snapshot = try XCTUnwrap(store.snapshot)
+        let daily = Decimal(21_750) / Decimal(snapshot.scheduledDays)
+        XCTAssertEqual(snapshot.daily, daily)
+        XCTAssertEqual(snapshot.hourly, daily * 3600 / Decimal(manual.workSeconds))
 
         let cleared = try open(manual, pressReturn: true) { window, salary, actual, button in
             XCTAssertEqual(salary.stringValue, "32000")
             XCTAssertEqual(actual.stringValue, "21750")
             try capture(window, "settings", button: button)
+            try checkCalendar(window)
             try edit(salary, "33000")
             XCTAssertEqual(actual.stringValue, "21750")
             try edit(actual, "")
@@ -501,9 +582,11 @@ final class PaydayAppTests: XCTestCase {
         let suite = "Payday.tests.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let store = PaydayStore(defaults: defaults)
+        let calendar = Calendar(identifier: .gregorian)
+        let december = calendar.date(from: DateComponents(year: 2026, month: 12, day: 25))!
+        let store = PaydayStore(defaults: defaults, now: december)
         var plan = PayPlan()
-        plan.monthly = 21750
+        plan.monthly = 23_000
         store.save(plan)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -522,7 +605,6 @@ final class PaydayAppTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.35))
         let view = try XCTUnwrap(delegate.dashboardView)
         XCTAssertTrue(view.window?.isVisible == true)
-        let calendar = Calendar(identifier: .gregorian)
         func at(_ hour: Int, _ minute: Int, _ second: Int = 0) {
             let parts = DateComponents(year: 2026, month: 12, day: 25, hour: hour, minute: minute, second: second)
             store.update(now: calendar.date(from: parts)!)
@@ -576,6 +658,9 @@ final class PaydayAppTests: XCTestCase {
         XCTAssertEqual(button.imagePosition, .imageOnly)
         XCTAssertEqual(store.snapshot?.earned, 1000)
         try render("finished")
+        store.update(now: calendar.date(from: DateComponents(year: 2027, month: 1, day: 4, hour: 11, minute: 28))!)
+        XCTAssertEqual(store.snapshot?.scheduledDays, 21)
+        try render("january")
         XCTAssertTrue(delegate.dashboardView?.window?.isVisible == true)
         button.performClick(nil)
         // AppKit keeps isShown true until the popover's close animation finishes.

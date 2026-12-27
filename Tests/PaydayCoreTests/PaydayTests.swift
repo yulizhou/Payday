@@ -5,7 +5,7 @@ final class PaydayTests: XCTestCase {
     let zone = TimeZone(identifier: "Asia/Shanghai")!
     var standard: PayPlan {
         var plan = PayPlan()
-        plan.monthly = 21_750
+        plan.monthly = 23_000 // 23 scheduled days in December 2026.
         return plan
     }
 
@@ -15,8 +15,10 @@ final class PaydayTests: XCTestCase {
         return PaySnapshot(plan: plan ?? standard, now: date, timeZone: zone)
     }
 
-    func testFixedRatesAndSingleSecond() {
+    func testDefaultRatesAndSingleSecond() {
         let opening = at("09:00:00")
+        XCTAssertNil(opening.plan.fixedDays)
+        XCTAssertEqual(opening.divisor, 23)
         XCTAssertEqual(opening.daily, 1000)
         XCTAssertEqual(opening.hourly, 125)
         XCTAssertEqual(opening.earned, 0)
@@ -30,6 +32,7 @@ final class PaydayTests: XCTestCase {
         var plan = standard
         plan.monthly = 30_000
         plan.actualMonthly = 21_750
+        plan.fixedDays = 21.75
         let snapshot = at("10:00:00", plan: plan)
         XCTAssertEqual(snapshot.daily, 1000)
         XCTAssertEqual(snapshot.hourly, 125)
@@ -45,7 +48,7 @@ final class PaydayTests: XCTestCase {
         var plan = standard
         XCTAssertNil(plan.actualMonthly)
         XCTAssertEqual(at("10:00:00", plan: plan).daily, 1000)
-        plan.monthly = 43_500
+        plan.monthly = 46_000
         XCTAssertEqual(plan.effectiveMonthly, plan.monthly)
         XCTAssertEqual(at("10:00:00", plan: plan).daily, 2000)
     }
@@ -71,6 +74,8 @@ final class PaydayTests: XCTestCase {
         XCTAssertNil(plan.actualMonthly)
         XCTAssertEqual(plan.effectiveMonthly, plan.monthly)
         var expected = standard
+        expected.monthly = 21_750
+        expected.fixedDays = 21.75
         expected.exceptions[20261225] = false
         XCTAssertEqual(plan, expected)
 
@@ -105,6 +110,7 @@ final class PaydayTests: XCTestCase {
 
     func testCustomShiftNoBreak() {
         var plan = standard
+        plan.monthly = 21_750
         plan.fixedDays = 25
         plan.start = 7 * 60 + 15
         plan.end = 13 * 60 + 15
@@ -127,11 +133,38 @@ final class PaydayTests: XCTestCase {
         XCTAssertEqual(at("19:00:00", plan: plan).earned, 1000)
     }
 
+    func testNewYearHolidaysOverlapWeekendsAndIncludeMakeupDays() {
+        let january = at("10:00:00", day: "2026-01-01")
+        XCTAssertEqual(january.phase, .dayOff)
+        XCTAssertEqual(january.dayCounts.total, 31)
+        XCTAssertEqual(january.dayCounts.regular, 22)
+        XCTAssertEqual(january.dayCounts.removed, 2) // Jan 3 was already a Saturday.
+        XCTAssertEqual(january.dayCounts.added, 1) // Sunday Jan 4 is a workday.
+        XCTAssertEqual(january.scheduledDays, 21)
+        XCTAssertEqual(january.divisor, 21)
+        XCTAssertEqual(january.daily, Decimal(23_000) / 21)
+
+        var plan = standard
+        plan.weekdays = PayPlan.singleWeekend
+        let single = at("10:00:00", day: "2026-01-04", plan: plan)
+        XCTAssertEqual(single.dayCounts.removed, 3)
+        XCTAssertEqual(single.divisor, 25)
+        plan.exceptions[20260104] = false
+        plan.exceptions[20260101] = true
+        let adjusted = at("10:00:00", day: "2026-01-01", plan: plan)
+        XCTAssertEqual(adjusted.dayCounts.removed, 2)
+        XCTAssertEqual(adjusted.dayCounts.added, 0)
+        XCTAssertEqual(adjusted.divisor, 25)
+        XCTAssertEqual(adjusted.phase, .working)
+    }
+
     func testActualDaysAndExceptions() {
         var plan = standard
-        plan.fixedDays = nil
         XCTAssertEqual(at("10:00:00", plan: plan).scheduledDays, 23)
-        XCTAssertEqual(at("10:00:00", day: "2024-02-29", plan: plan).scheduledDays, 21)
+        let leapMonth = at("10:00:00", day: "2024-02-29", plan: plan)
+        XCTAssertFalse(leapMonth.hasHolidayData)
+        XCTAssertEqual(leapMonth.dayCounts.total, 29)
+        XCTAssertEqual(leapMonth.scheduledDays, 21)
         plan.exceptions[20261225] = false
         let off = at("21:00:00", plan: plan)
         XCTAssertEqual(off.phase, .dayOff)
@@ -141,22 +174,25 @@ final class PaydayTests: XCTestCase {
         let extra = at("21:00:00", day: "2026-12-26", plan: plan)
         XCTAssertEqual(extra.phase, .finished)
         XCTAssertEqual(extra.divisor, 23)
-        XCTAssertEqual(extra.earned, Decimal(21750) / 23)
+        XCTAssertEqual(extra.earned, 1000)
         XCTAssertEqual(at("12:00:00", day: "2027-01-25", plan: plan).phase, .lunch)
     }
 
     func testWeekdaySelectionAndZeroScheduledDays() {
         var plan = standard
         plan.weekdays = [1]
-        plan.fixedDays = nil
         XCTAssertEqual(at("11:00:00", plan: plan).scheduledDays, 4)
         for date in [6, 13, 20, 27] { plan.exceptions[20261200 + date] = false }
-        XCTAssertEqual(at("12:00:00", plan: plan).daily, 0)
+        let empty = at("12:00:00", plan: plan)
+        XCTAssertEqual(empty.divisor, 0)
+        XCTAssertEqual(empty.daily, 0)
+        XCTAssertEqual(empty.perSecond, 0)
     }
 
     func testWorkweekRatesAndCustomDays() throws {
         var plan = standard
         plan.monthly = 26100
+        plan.fixedDays = plan.suggestedDays
         XCTAssertEqual(at("10:00:00", plan: plan).daily, 1200)
         plan.weekdays = PayPlan.singleWeekend
         let saturday = at("10:00:00", day: "2026-12-26", plan: plan)
@@ -192,7 +228,6 @@ final class PaydayTests: XCTestCase {
         plan.weekdays = PayPlan.singleWeekend
         XCTAssertEqual(at("10:00:00", day: "2027-02-06", plan: plan).phase, .dayOff)
         plan.weekdays = PayPlan.doubleWeekend
-        plan.fixedDays = nil
         XCTAssertEqual(at("10:00:00", day: "2027-02-15", plan: plan).divisor, 15)
         plan.exceptions[20270214] = false
         XCTAssertEqual(at("10:00:00", day: "2027-02-14", plan: plan).divisor, 14)

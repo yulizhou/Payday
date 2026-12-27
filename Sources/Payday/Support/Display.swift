@@ -46,6 +46,14 @@ enum Display {
         return (h == 0 ? "" : "\(h) 小时") + (m == 0 ? "" : " \(m) 分钟")
     }
 
+    static func payDays(month: Int, count: Int) -> String {
+        "\(month) 月计薪日 \(count) 天"
+    }
+
+    static func scheduleBreakdown(_ counts: WorkMonth.DayCounts) -> String {
+        "原定上班 \(counts.regular) 天 − 休假 \(counts.removed) 天 + 补班 \(counts.added) 天"
+    }
+
     static let weekdayNames = ["日", "一", "二", "三", "四", "五", "六"]
 }
 
