@@ -11,16 +11,36 @@ extension Color {
 struct PixelArt {
     var context: GraphicsContext
 
+    // Disable anti-aliasing at >= 1 pt per cell so adjacent pixels never show seams at fractional scales,
+    // while keeping smooth downsampling when icons are rendered below 1 pt per cell (e.g. 16x16@1x).
+    private var fillStyle: FillStyle {
+        let scale = min(abs(context.transform.a), abs(context.transform.d))
+        return FillStyle(antialiased: scale < 1)
+    }
+
     func block(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ color: Int, opacity: Double = 1) {
         let rect = CGRect(x: x, y: y, width: w, height: h)
-        context.fill(Path(rect), with: .color(Color(hex: color).opacity(opacity)))
+        context.fill(Path(rect), with: .color(Color(hex: color).opacity(opacity)), style: fillStyle)
     }
 
     func sprite(_ rows: [String], x: Int, y: Int, palette: [Character: Int]) {
+        var paths: [Int: Path] = [:]
+        var order: [Int] = []
         for (dy, row) in rows.enumerated() {
-            for (dx, pixel) in row.enumerated() {
-                if let color = palette[pixel] { block(x + dx, y + dy, 1, 1, color) }
+            let pixels = Array(row)
+            var dx = 0
+            while dx < pixels.count {
+                guard let color = palette[pixels[dx]] else { dx += 1; continue }
+                var end = dx + 1
+                while end < pixels.count && palette[pixels[end]] == color { end += 1 }
+                if paths[color] == nil { order.append(color) }
+                paths[color, default: Path()].addRect(CGRect(x: x + dx, y: y + dy, width: end - dx, height: 1))
+                dx = end
             }
+        }
+        let style = fillStyle
+        for color in order {
+            context.fill(paths[color]!, with: .color(Color(hex: color)), style: style)
         }
     }
 

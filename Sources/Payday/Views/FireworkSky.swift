@@ -101,10 +101,10 @@ struct FireworkSky: View {
         let height = 4 * 28 * jump * (1 - jump)
         let frame = Int(t * (running ? 11 : 4)) % 4
         let travel = min(1, t / 2.12)
-        let x = Int(-37 + 176 * travel + (266 - 176 * travel) * pow(leave / 0.9, 2))
+        let x = Int(-39 + 176 * travel + (266 - 176 * travel) * pow(leave / 0.9, 2))
         let corgi = buddy == .corgi
         let bounce = running && frame % 2 == 1 ? (corgi ? 2 : 1) : 0
-        let y = (corgi ? 85 : 82) - Int(height) - bounce
+        let y = (corgi ? 83 : 80) - Int(height) - bounce
         let caught = t >= 1.37
         // The finish flag stays put as the buddy jumps past it.
         p.block(111, 79, 2, 40, 0x362453)
@@ -116,7 +116,7 @@ struct FireworkSky: View {
             }
         }
         p.sparkle(111, 77, 2, 0xFFEC8D)
-        p.block(x + 4 + Int(height / 4), 117, 39 - Int(height / 2), 3, 0x231C45, opacity: 0.5)
+        p.block(x + 4 + Int(height / 4), 117, 41 - Int(height / 2), 3, 0x231C45, opacity: 0.5)
         if running && height < 5 {
             for i in 0..<3 {
                 p.block(x - i * 5 - frame, 114 - i * 2, 4 - i, 1, 0xFFDD8C, opacity: 0.9)
@@ -124,17 +124,17 @@ struct FireworkSky: View {
         }
         var runner = p
         runner.context.translateBy(x: CGFloat(x), y: CGFloat(y))
-        runner.context.scaleBy(x: 1.4, y: 1.4)
+        runner.context.scaleBy(x: 1.5, y: 1.5)
         runner.buddy(buddy, x: 0, y: 0, step: frame, sleeping: false, blink: !running && frame == 2)
         if !caught {
             p.coin(x: 104, y: 69)
             p.sparkle(102, 67, 1 + frame % 2)
         } else {
-            p.coin(x: x + (corgi ? 29 : 34), y: y + (corgi ? 17 : 16))
-            if t < 1.85 { p.sparkle(x + 42, y + 14, 3) }
+            p.coin(x: x + (corgi ? 31 : 36), y: y + (corgi ? 18 : 17))
+            if t < 1.85 { p.sparkle(x + 45, y + 15, 3) }
             if !running {
-                p.heart(x: x + (corgi ? 35 : 36), y: (corgi ? 71 : 68) - frame)
-                p.sparkle(x + 47, 79, 2)
+                p.heart(x: x + (corgi ? 38 : 39), y: (corgi ? 69 : 66) - frame)
+                p.sparkle(x + 50, 77, 2)
             }
         }
     }

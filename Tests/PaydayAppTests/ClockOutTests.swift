@@ -87,4 +87,70 @@ final class ClockOutTests: XCTestCase {
             }
         }
     }
+
+    @MainActor
+    func testCelebrationBuddiesHaveNoPixelSeams() throws {
+        for scale in [1.0, 2.0] {
+            let s = Int(scale)
+            let corgi = ImageRenderer(content: FireworkSky(time: 2.375, bursts: [], exitTime: nil, still: false, buddy: .corgi))
+            corgi.scale = scale
+            let corgiRep = NSBitmapImageRep(cgImage: try XCTUnwrap(corgi.cgImage))
+            // Resting corgi sits at (137, 83) in 2x grid -> (274, 166) pt, 3 pt per sprite pixel.
+            try assertPixelColors(corgiRep, xRange: (334 * s)..<(349 * s), yRange: (193 * s)..<(199 * s), allowed: [0xFFFCED])
+            try assertPixelColors(corgiRep, xRange: (322 * s)..<(334 * s), yRange: (181 * s)..<(187 * s), allowed: [0xF79030])
+
+            let deepSeek = ImageRenderer(content: FireworkSky(time: 2.375, bursts: [], exitTime: nil, still: false, buddy: .deepSeek))
+            deepSeek.scale = scale
+            let deepSeekRep = NSBitmapImageRep(cgImage: try XCTUnwrap(deepSeek.cgImage))
+            // Resting 26px buddy sits at (137, 80) in 2x grid -> (274, 160) pt, 3 pt per sprite pixel.
+            // Solid face skin region (sprite x: 11..<15, y: 12..<15 -> pt x: 307..<319, y: 196..<205)
+            try assertPixelColors(deepSeekRep, xRange: (307 * s)..<(319 * s), yRange: (196 * s)..<(205 * s), allowed: [0xFFE6D8])
+        }
+    }
+
+    @MainActor
+    func testPixelArtSpriteHasNoSeamsAtFractionalScale() throws {
+        for cellScale in [1.5, 1.8125, 2.8] {
+            let sample = Canvas { ctx, size in
+                ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(hex: 0x272044)))
+                ctx.scaleBy(x: cellScale, y: cellScale)
+                PixelArt(context: ctx).sprite(
+                    Array(repeating: "wwwooo", count: 6),
+                    x: 1, y: 1, palette: ["w": 0xFFFFFF, "o": 0xF79030]
+                )
+            }.frame(width: 40, height: 40)
+            let renderer = ImageRenderer(content: sample)
+            renderer.scale = 2
+            let rep = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+            let minPx = Int(ceil(cellScale * 2)) + 1
+            let maxPx = Int(floor(7 * cellScale * 2)) - 1
+            let seen = try assertPixelColors(rep, xRange: minPx..<maxPx, yRange: minPx..<maxPx,
+                                             allowed: [0xFFFFFF, 0xF79030])
+            XCTAssertEqual(seen, [0xFFFFFF, 0xF79030])
+        }
+    }
+
+    @discardableResult
+    private func assertPixelColors(_ rep: NSBitmapImageRep, xRange: Range<Int>, yRange: Range<Int>,
+                                   allowed: Set<Int>, file: StaticString = #filePath, line: UInt = #line) throws -> Set<Int> {
+        var seen: Set<Int> = []
+        for y in yRange {
+            for x in xRange {
+                let color = try XCTUnwrap(rep.colorAt(x: x, y: y), file: file, line: line)
+                let r = Int(round(color.redComponent * 255))
+                let g = Int(round(color.greenComponent * 255))
+                let b = Int(round(color.blueComponent * 255))
+                if let match = allowed.first(where: { hex in
+                    abs(r - ((hex >> 16) & 255)) <= 1 && abs(g - ((hex >> 8) & 255)) <= 1 && abs(b - (hex & 255)) <= 1
+                }) {
+                    seen.insert(match)
+                } else {
+                    XCTFail("Unexpected seam or blended color at (\(x), \(y)): (\(r),\(g),\(b))",
+                            file: file, line: line)
+                    return seen
+                }
+            }
+        }
+        return seen
+    }
 }
