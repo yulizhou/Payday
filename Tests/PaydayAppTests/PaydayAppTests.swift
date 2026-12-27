@@ -560,6 +560,83 @@ final class PaydayAppTests: XCTestCase {
     }
 
     @MainActor
+    func testDashboardActivatesForFirstMenuClick() throws {
+        guard ProcessInfo.processInfo.environment["PAYDAY_PREVIEWS"] != nil else {
+            throw XCTSkip("Requires a desktop session.")
+        }
+        let suite = "Payday.tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PaydayStore(defaults: defaults)
+        var plan = PayPlan()
+        plan.monthly = 21750
+        store.save(plan)
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.finishLaunching()
+        let otherApp = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 }
+            ?? NSWorkspace.shared.runningApplications.first { $0.activationPolicy == .regular && !$0.isHidden && $0 != .current }
+        let delegate = AppDelegate(store: store)
+        delegate.installStatusItem()
+        func pumpEvents(until condition: () -> Bool, timeout: TimeInterval = 1.5) {
+            let deadline = Date().addingTimeInterval(timeout)
+            while !condition() && Date() < deadline {
+                if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.025),
+                                             inMode: .default, dequeue: true) {
+                    app.sendEvent(event)
+                }
+            }
+        }
+
+        defer {
+            delegate.closeDashboard()
+            NSStatusBar.system.removeStatusItem(delegate.item)
+            if let otherApp {
+                otherApp.activate()
+                pumpEvents(until: { !NSRunningApplication.current.isActive && !app.isActive })
+            }
+        }
+
+        for hidden in [false, true] {
+            if let otherApp {
+                otherApp.activate()
+                pumpEvents(until: { !NSRunningApplication.current.isActive && !app.isActive })
+            }
+            delegate.item.button?.isHidden = hidden
+            delegate.handleStatusClick(.leftMouseUp, modifiers: [])
+            let window = try XCTUnwrap(delegate.dashboardView?.window)
+            if hidden { XCTAssertTrue(window is DashboardPanel) }
+            // Opening the dashboard from an inactive accessory process must activate
+            // the app before the user clicks "…", or WindowServer activation arrives
+            // during menu tracking and dismisses the first popup menu immediately.
+            pumpEvents(until: { NSRunningApplication.current.isActive && app.isActive && window.isKeyWindow })
+            XCTAssertTrue(NSRunningApplication.current.isActive, "hidden status button: \(hidden)")
+            XCTAssertTrue(app.isActive, "hidden status button: \(hidden)")
+            XCTAssertTrue(window.isKeyWindow, "hidden status button: \(hidden)")
+
+            let menu = try openDashboardMenu(delegate)
+            let observation = MenuObservation()
+            menu.delegate = observation
+            let dismiss = Timer(timeInterval: 0.35, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    XCTAssertTrue(observation.isOpen, "Menu dismissed early on first click, hidden status button: \(hidden)")
+                    delegate.statusMenu?.cancelTrackingWithoutAnimation()
+                }
+            }
+            RunLoop.main.add(dismiss, forMode: .common)
+            pumpEvents(until: { delegate.statusMenu == nil }, timeout: 1.0)
+            dismiss.invalidate()
+            XCTAssertEqual(observation.opens, 1)
+            XCTAssertFalse(observation.isOpen)
+            XCTAssertNil(delegate.statusMenu)
+
+            delegate.closeDashboard()
+            pumpEvents(until: { delegate.dashboardView == nil }, timeout: 2.0)
+            XCTAssertNil(delegate.dashboardView)
+        }
+    }
+
+    @MainActor
     func testMenuAndDashboard() throws {
         guard let output = ProcessInfo.processInfo.environment["PAYDAY_PREVIEWS"] else {
             throw XCTSkip("Set PAYDAY_PREVIEWS to run the AppKit integration test in a desktop session.")

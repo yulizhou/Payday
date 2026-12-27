@@ -222,7 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         let host = NSHostingController(rootView: dashboard)
         let size = host.view.fittingSize
         host.view.setFrameSize(size)
-        NSApp.activate()
+        activateApp()
         if !button.isHiddenOrHasHiddenAncestor, !button.visibleRect.isEmpty {
             popover.contentViewController = host
             popover.contentSize = size
@@ -300,10 +300,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         }
     }
 
+    private func activateApp() {
+        // Cooperative NSApp.activate() does not activate an accessory app from a
+        // status-bar click. Leaving the process inactive lets the first click inside
+        // the dashboard trigger app activation mid-popUp and dismiss the "…" menu.
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     @objc private func openSettings() {
         if store.updates.isInstalling { openUpdates(triggerCheck: false); return }
         closeDashboard()
-        NSApp.activate()
+        activateApp()
         if let settingsWindow {
             settingsWindow.makeKeyAndOrderFront(nil)
             return
@@ -339,7 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     func openUpdates(triggerCheck: Bool = true) {
         closeDashboard()
-        NSApp.activate()
+        activateApp()
         if updateWindow == nil {
             let view = UpdateView(updates: store.updates) { [weak self] in self?.updateWindow?.performClose(nil) }
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
