@@ -223,22 +223,19 @@ final class BuddyTests: XCTestCase {
         }
     }
 
-    func testSettingsTitles() {
+    func testSettingsAndMenuTitles() {
         XCTAssertEqual(Buddy.allCases.map(\.shortTitle), [
             "柯基", "DeepSeek", "Claude", "ChatGPT", "Gemini", "MiniMax", "Kimi", "Grok", "GLM"
         ])
-        XCTAssertEqual(Buddy.corgi.settingsTitle, "柯基")
-        for buddy in Buddy.allCases where buddy != .corgi {
-            XCTAssertEqual(buddy.settingsTitle, "\(buddy.shortTitle) · \(buddy.nickname)")
-        }
+        XCTAssertEqual(Buddy.allCases.map(\.settingsTitle), [
+            "柯基", "DeepSeek · 大肥鱼", "Claude · 克劳迪娅", "ChatGPT · 小白龙",
+            "Gemini · 哈基米", "MiniMax · 小大", "Kimi · 月月", "Grok · 格罗克", "GLM · 狐狐"
+        ])
+        XCTAssertEqual(Buddy.allCases.map(\.menuTitle), Buddy.allCases.map(\.settingsTitle))
     }
 
     @MainActor
     func testMenuIcons() {
-        XCTAssertEqual(Buddy.allCases.map(\.menuTitle), [
-            "柯基", "DeepSeek 娘 · 大肥鱼", "Claude 娘 · 克劳迪娅", "ChatGPT 娘 · 小白龙",
-            "Gemini 娘 · 哈基米", "MiniMax 娘 · 小大", "Kimi 娘 · 月月", "Grok 娘 · 格罗克", "GLM 娘 · 狐狐"
-        ])
         for buddy in Buddy.allCases {
             let icon = buddy.menuIcon
             XCTAssertTrue(icon === buddy.menuIcon)

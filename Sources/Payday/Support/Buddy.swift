@@ -34,7 +34,7 @@ enum Buddy: String, CaseIterable {
 
     var settingsTitle: String { self == .corgi ? shortTitle : "\(shortTitle) · \(nickname)" }
     var title: String { self == .corgi ? shortTitle : "\(shortTitle) 娘" }
-    var menuTitle: String { self == .corgi ? title : "\(title) · \(nickname)" }
+    var menuTitle: String { settingsTitle }
     var spriteHeight: Int { self == .corgi ? 24 : 26 }
 
     func progress(season: Season, scheme: ColorScheme) -> (colors: [Color], text: Color) {

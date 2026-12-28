@@ -537,7 +537,7 @@ final class PaydayAppTests: XCTestCase {
         XCTAssertEqual(buddies.items.map(\.title), Buddy.allCases.map(\.menuTitle))
         XCTAssertEqual(buddies.items.filter { $0.state == .on }.map(\.title), ["柯基"])
         XCTAssertTrue(buddies.items.allSatisfy { $0.image != nil })
-        buddies.performActionForItem(at: buddies.indexOfItem(withTitle: "Kimi 娘 · 月月"))
+        buddies.performActionForItem(at: buddies.indexOfItem(withTitle: "Kimi · 月月"))
         XCTAssertEqual(store.buddy, .kimi)
         menu.performActionForItem(at: 1)
         XCTAssertEqual(store.snapshot?.isWorkday, !original.isWorkday)
